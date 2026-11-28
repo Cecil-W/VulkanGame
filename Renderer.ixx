@@ -30,11 +30,11 @@ module;
 #define TINYOBJLOADER_IMPLEMENTATION
 #include "tiny_obj_loader.h"
 
-#include "imgui/imgui.h"
-#include <imgui_impl_glfw.h>
-#include <imgui_impl_vulkan.h>
-
 export module Renderer;
+
+import imgui;
+import imgui_impl_glfw;
+import imgui_impl_vulkan;
 
 
 
@@ -1841,22 +1841,24 @@ void HelloTriangleApplication::initGUI() {
 	auto queueFamilyIndices = findQueueFamilies(m_physicalDevice);
 	ImGui_ImplGlfw_InitForVulkan(m_window, true);
 	ImGui_ImplVulkan_InitInfo initInfo{
+		.ApiVersion = VK_API_VERSION_1_0, // must match appInfo.apiVersion
 		.Instance = m_instance,
 		.PhysicalDevice = m_physicalDevice,
 		.Device = m_device,
 		.QueueFamily = queueFamilyIndices.graphicsFamily.value(),
 		.Queue = m_graphicsQueue,
 		//.DescriptorPool = m_descriptorPool, // TODO adapt size to acomodate imgui, see struct definition or examples for needed size
-		.RenderPass = m_renderPass,
+		.DescriptorPoolSize = 5, // This causes ImGui to create and handle its own descriptor pool
 		.MinImageCount = MAX_FRAMES_IN_FLIGHT,
 		.ImageCount = MAX_FRAMES_IN_FLIGHT,
-		//.MSAASamples = , // adapted this when i implement MSAA
-		.DescriptorPoolSize = 5, // This causes ImGui to create and handle its own descriptor pool
+		.PipelineInfoMain = {
+			.RenderPass = m_renderPass,
+			//.MSAASamples = , // adapted this when i implement MSAA
+		},
 		.CheckVkResultFn = check_vk_result,
 	};
 
 	ImGui_ImplVulkan_Init(&initInfo);
-	ImGui_ImplVulkan_CreateFontsTexture();
 }
 
 void HelloTriangleApplication::createImage(uint32_t width, uint32_t height, uint32_t mipLevels, VkFormat format, VkImageTiling tiling, VkImageUsageFlags usage, VkMemoryPropertyFlags memProperties, VkImage& image, VkDeviceMemory& imageMemory) {

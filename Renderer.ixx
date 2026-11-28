@@ -523,7 +523,7 @@ void HelloTriangleApplication::mainLoop() {
 		ImGui_ImplGlfw_NewFrame();
 		ImGui::NewFrame();
 		// layout GUI
-		//ImGui::ShowDemoWindow();
+		ImGui::ShowDemoWindow();
 		{
 			ImGui::SetNextWindowPos({ 0,0 });
 			ImGui::Begin("Frame Rate");

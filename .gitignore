@@ -8,3 +8,5 @@ x64/
 # leftover visual studio stuff
 *.user
 .vs/
+
+imgui.ini

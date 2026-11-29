@@ -7,7 +7,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS true)
 project(MiniGame LANGUAGES CXX)
 
 
-find_package(Vulkan REQUIRED)
+find_package(Vulkan REQUIRED COMPONENTS glslc)
 find_package(glfw3 REQUIRED)
 
 # ----- ImGui as C++20 modules (import imgui; import imgui_impl_glfw; import imgui_impl_vulkan;) -----
@@ -51,3 +51,33 @@ target_sources(Game
         VulkanGame.cpp
         tiny_obj_loader.h
         stb_image.h)
+
+# ----- Runtime assets: compiled into / copied next to Game.exe, so the build folder is runnable on its own -----
+include(cmake/Shaders.cmake)
+
+# Shaders: shaders/<file> -> <build>/shaders/<file>.spv
+add_shaders(Game
+    shaders/shader.vert
+    shaders/shader.frag)
+
+set(GAME_RUNTIME_FILES)
+
+# Models and textures: copied 1:1 (CONFIGURE_DEPENDS picks up newly added files on the next build)
+file(GLOB_RECURSE ASSET_FILES CONFIGURE_DEPENDS
+    RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
+    models/*
+    textures/*)
+foreach(asset IN LISTS ASSET_FILES)
+    set(dst ${CMAKE_CURRENT_BINARY_DIR}/${asset})
+    get_filename_component(dst_dir ${dst} DIRECTORY)
+    add_custom_command(
+        OUTPUT ${dst}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${dst_dir}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/${asset} ${dst}
+        DEPENDS ${asset}
+        COMMENT "Copying ${asset}")
+    list(APPEND GAME_RUNTIME_FILES ${dst})
+endforeach()
+
+add_custom_target(GameAssets DEPENDS ${GAME_RUNTIME_FILES})
+add_dependencies(Game GameAssets)

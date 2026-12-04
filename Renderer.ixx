@@ -135,23 +135,6 @@ constexpr bool enableValidationLayers = true;
 #endif
 
 
-static VkResult CreateDebugUtilsMessengerEXT(VkInstance instance, const VkDebugUtilsMessengerCreateInfoEXT* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDebugUtilsMessengerEXT* pDebugMessenger) {
-	auto func = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT");
-	if (func != nullptr) {
-		return func(instance, pCreateInfo, pAllocator, pDebugMessenger);
-	}
-	else {
-		return VK_ERROR_EXTENSION_NOT_PRESENT;
-	}
-}
-
-void DestroyDebugUtilsMessengerEXT(VkInstance instance, VkDebugUtilsMessengerEXT debugMessenger, const VkAllocationCallbacks* pAllocator) {
-	auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT");
-	if (func != nullptr) {
-		func(instance, debugMessenger, pAllocator);
-	}
-}
-
 static bool hasStencilComponent(VkFormat format) {
 	return format == VK_FORMAT_D32_SFLOAT_S8_UINT || format == VK_FORMAT_D24_UNORM_S8_UINT;
 }
@@ -175,8 +158,12 @@ public:
 	HelloTriangleApplication();
 
 private:
+	// WIP raii refactor
 	vk::raii::Context m_context = {};
 	vk::raii::Instance m_instance = nullptr;
+	vk::raii::DebugUtilsMessengerEXT m_debugMessenger = nullptr;
+
+	// existing members
 	GLFWwindow* m_window;
 	uint32_t m_window_width, m_window_height;
 
@@ -184,9 +171,7 @@ private:
 
 	std::vector<Vertex> vertices;
 	std::vector<uint32_t> vertexIndices;
-
 	
-	VkDebugUtilsMessengerEXT m_debugMessenger;
 	VkSurfaceKHR m_surface;
 
 	VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
@@ -261,14 +246,13 @@ private:
 
 	[[nodiscard]] std::vector<const char*> getRequiredExtensions();
 
-	static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
-		VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
-		VkDebugUtilsMessageTypeFlagsEXT messageType,
-		const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+	static VKAPI_ATTR vk::Bool32 VKAPI_CALL debugCallback(
+		vk::DebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+		vk::DebugUtilsMessageTypeFlagsEXT messageType,
+		const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData,
 		void* pUserData);
 
-
-	void populateDebugMessengerCreateInfo(VkDebugUtilsMessengerCreateInfoEXT& createInfo);
+	vk::DebugUtilsMessengerCreateInfoEXT populateDebugMessengerCreateInfo();
 
 	void setupDebugMessenger();
 
@@ -588,10 +572,6 @@ void HelloTriangleApplication::cleanup() {
 
 	vkDestroyDevice(m_device, nullptr);
 
-	if (enableValidationLayers) {
-		DestroyDebugUtilsMessengerEXT(*m_instance, m_debugMessenger, nullptr);
-	}
-
 	vkDestroySurfaceKHR(*m_instance, m_surface, nullptr);
 
 	glfwDestroyWindow(m_window);
@@ -622,15 +602,15 @@ void HelloTriangleApplication::createInstance() {
 
 	instanceCreateInfo.setPEnabledExtensionNames(extensions);
 
-	VkDebugUtilsMessengerCreateInfoEXT debugCreateInfo{};
 	if constexpr (enableValidationLayers) {
 		instanceCreateInfo.setPEnabledLayerNames(validationLayers);
-		populateDebugMessengerCreateInfo(debugCreateInfo);
+		auto debugCreateInfo = populateDebugMessengerCreateInfo();
 		instanceCreateInfo.pNext = &debugCreateInfo;
+m_instance = m_context.createInstance(instanceCreateInfo);
+	} else {
+		m_instance = m_context.createInstance(instanceCreateInfo);
 	}
-
-	m_instance = m_context.createInstance(instanceCreateInfo);
-}
+	}
 
 
 bool HelloTriangleApplication::checkValidationLayerSupport() {
@@ -651,49 +631,44 @@ std::vector<const char*> HelloTriangleApplication::getRequiredExtensions() {
 	// vvvv == vector (first, last)
 	std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
 
-	if (enableValidationLayers) {
+	if constexpr (enableValidationLayers) {
 		extensions.push_back(vk::EXTDebugUtilsExtensionName);
 	}
 
 	return extensions;
 }
 
-
-VKAPI_ATTR VkBool32 VKAPI_CALL HelloTriangleApplication::debugCallback(
-	VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
-	[[maybe_unused]] VkDebugUtilsMessageTypeFlagsEXT messageType,
-	const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
-	[[maybe_unused]] void* pUserData) {
-
-	if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
-		// Message is important enough to show
-		std::cerr << "validation layer: " << pCallbackData->pMessage << "\n";
-	}
-
-	return VK_FALSE;
+VKAPI_ATTR vk::Bool32 VKAPI_CALL HelloTriangleApplication::debugCallback(
+		vk::DebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+		vk::DebugUtilsMessageTypeFlagsEXT messageType,
+		const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData,
+		void* pUserData) {
+std::println(std::cerr, "[{}][{}] {}",
+vk::to_string(messageSeverity),
+vk::to_string(messageType),
+pCallbackData->pMessage);
+	return vk::False;
 }
 
 
-void HelloTriangleApplication::populateDebugMessengerCreateInfo(VkDebugUtilsMessengerCreateInfoEXT& createInfo) {
-	createInfo = {};
-	createInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
-	createInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
-	createInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
-	createInfo.pfnUserCallback = debugCallback;
-	createInfo.pUserData = nullptr; // Optional
+vk::DebugUtilsMessengerCreateInfoEXT HelloTriangleApplication::populateDebugMessengerCreateInfo() {
+	using enum vk::DebugUtilsMessageSeverityFlagBitsEXT;
+	using enum vk::DebugUtilsMessageTypeFlagBitsEXT;
+	return {
+		.messageSeverity = eWarning | eError,
+		.messageType = eGeneral | eValidation | ePerformance,
+		.pfnUserCallback = debugCallback,
+	};
 }
 
 
 void HelloTriangleApplication::setupDebugMessenger() {
-	if (!enableValidationLayers) return;
+	if constexpr (!enableValidationLayers) return;
+ 
 
-	VkDebugUtilsMessengerCreateInfoEXT createInfo;
-	populateDebugMessengerCreateInfo(createInfo);
-
-
-	if (CreateDebugUtilsMessengerEXT(*m_instance, &createInfo, nullptr, &m_debugMessenger) != VK_SUCCESS) {
-		throw std::runtime_error("Failed to set up debug Messenger!");
-	}
+	auto createInfo = populateDebugMessengerCreateInfo();
+	
+	m_debugMessenger = m_instance.createDebugUtilsMessengerEXT(createInfo);
 }
 
 

@@ -30,7 +30,7 @@ const auto MODEL_PATH = "models/viking_room.obj";
 const auto TEXTURE_PATH = "textures/viking_room.png";
 
 // TODO: i could add the best practice layer
-const std::vector<const char*> validationLayers = {
+constexpr std::array validationLayers = {
 	"VK_LAYER_KHRONOS_validation"
 };
 
@@ -129,9 +129,9 @@ struct UniformBufferObject {
 };
 
 #ifdef NDEBUG
-const bool enableValidationLayers = false;
+constexpr bool enableValidationLayers = false;
 #else
-const bool enableValidationLayers = true;
+constexpr bool enableValidationLayers = true;
 #endif
 
 
@@ -175,6 +175,8 @@ public:
 	HelloTriangleApplication();
 
 private:
+	vk::raii::Context m_context = {};
+	vk::raii::Instance m_instance = nullptr;
 	GLFWwindow* m_window;
 	uint32_t m_window_width, m_window_height;
 
@@ -183,7 +185,7 @@ private:
 	std::vector<Vertex> vertices;
 	std::vector<uint32_t> vertexIndices;
 
-	VkInstance m_instance;
+	
 	VkDebugUtilsMessengerEXT m_debugMessenger;
 	VkSurfaceKHR m_surface;
 
@@ -587,11 +589,10 @@ void HelloTriangleApplication::cleanup() {
 	vkDestroyDevice(m_device, nullptr);
 
 	if (enableValidationLayers) {
-		DestroyDebugUtilsMessengerEXT(m_instance, m_debugMessenger, nullptr);
+		DestroyDebugUtilsMessengerEXT(*m_instance, m_debugMessenger, nullptr);
 	}
 
-	vkDestroySurfaceKHR(m_instance, m_surface, nullptr);
-	vkDestroyInstance(m_instance, nullptr);
+	vkDestroySurfaceKHR(*m_instance, m_surface, nullptr);
 
 	glfwDestroyWindow(m_window);
 	glfwTerminate();
@@ -605,66 +606,40 @@ void HelloTriangleApplication::createInstance() {
 		}
 	}
 
-	VkApplicationInfo appInfo{};
-	appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-	appInfo.pApplicationName = "Hello Triangle";
-	appInfo.applicationVersion = VK_MAKE_API_VERSION(0, 1, 0, 0);//VK_MAKE_VERSION(1, 0, 0);
-	appInfo.pEngineName = "No Engine";
-	appInfo.engineVersion = VK_MAKE_API_VERSION(0, 1, 0, 0);
-	appInfo.apiVersion = VK_API_VERSION_1_0;
-
-
+	vk::ApplicationInfo appInfo{
+		.pApplicationName = "Hello Triangle",
+		.applicationVersion = vk::makeApiVersion(0, 1, 0, 0),
+		.pEngineName = "No Engine",
+		.engineVersion = vk::makeApiVersion(0, 1, 0, 0),
+		.apiVersion = vk::ApiVersion14,
+	};
 
 	auto extensions = getRequiredExtensions();
 
-	VkInstanceCreateInfo createInfo{};
-	createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-	createInfo.pApplicationInfo = &appInfo;
-	createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
-	createInfo.ppEnabledExtensionNames = extensions.data();
+	vk::InstanceCreateInfo instanceCreateInfo{
+		.pApplicationInfo = &appInfo,
+	};
+
+	instanceCreateInfo.setPEnabledExtensionNames(extensions);
 
 	VkDebugUtilsMessengerCreateInfoEXT debugCreateInfo{};
-	if (enableValidationLayers) {
-		createInfo.enabledLayerCount = static_cast<uint32_t>(validationLayers.size());
-		createInfo.ppEnabledLayerNames = validationLayers.data();
-
+	if constexpr (enableValidationLayers) {
+		instanceCreateInfo.setPEnabledLayerNames(validationLayers);
 		populateDebugMessengerCreateInfo(debugCreateInfo);
-		createInfo.pNext = (VkDebugUtilsMessengerCreateInfoEXT*)&debugCreateInfo;
-	}
-	else {
-		createInfo.enabledLayerCount = 0;
-		createInfo.pNext = nullptr;
+		instanceCreateInfo.pNext = &debugCreateInfo;
 	}
 
-	if (vkCreateInstance(&createInfo, nullptr, &m_instance) != VK_SUCCESS) {
-		throw std::runtime_error("failed to create Vulkan Instance!");
-	}
+	m_instance = m_context.createInstance(instanceCreateInfo);
 }
 
 
 bool HelloTriangleApplication::checkValidationLayerSupport() {
-	uint32_t layerCount;
-	vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
-
-	std::vector<VkLayerProperties> availableLayers(layerCount);
-	vkEnumerateInstanceLayerProperties(&layerCount, availableLayers.data());
-
-	for (const char* layerName : validationLayers) {
-		bool layerFound = false;
-		for (const auto& layerProperties : availableLayers) {
-			if (strcmp(layerName, layerProperties.layerName) == 0) {
-				layerFound = true;
-				break;
-			}
-		}
-
-		if (!layerFound) {
-			std::cout << "Layer '" << layerName << "' not found! \n";
-			return false;
-		}
-	}
-
-	return true;
+	auto availableLayers = m_context.enumerateInstanceLayerProperties();
+	return std::ranges::all_of(validationLayers, [&](const char* wanted) {
+		return std::ranges::any_of(availableLayers, [&](const vk::LayerProperties& p) {
+			return std::strcmp(p.layerName, wanted) == 0;
+      	});
+  	});
 }
 
 
@@ -677,10 +652,8 @@ std::vector<const char*> HelloTriangleApplication::getRequiredExtensions() {
 	std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
 
 	if (enableValidationLayers) {
-		extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+		extensions.push_back(vk::EXTDebugUtilsExtensionName);
 	}
-
-
 
 	return extensions;
 }
@@ -718,7 +691,7 @@ void HelloTriangleApplication::setupDebugMessenger() {
 	populateDebugMessengerCreateInfo(createInfo);
 
 
-	if (CreateDebugUtilsMessengerEXT(m_instance, &createInfo, nullptr, &m_debugMessenger) != VK_SUCCESS) {
+	if (CreateDebugUtilsMessengerEXT(*m_instance, &createInfo, nullptr, &m_debugMessenger) != VK_SUCCESS) {
 		throw std::runtime_error("Failed to set up debug Messenger!");
 	}
 }
@@ -726,11 +699,11 @@ void HelloTriangleApplication::setupDebugMessenger() {
 
 void HelloTriangleApplication::pickPhysicalDevice() {
 	uint32_t deviceCount = 0;
-	vkEnumeratePhysicalDevices(m_instance, &deviceCount, nullptr);
+	vkEnumeratePhysicalDevices(*m_instance, &deviceCount, nullptr);
 	if (deviceCount == 0) throw std::runtime_error("failed to find GPUs with Vulkan Support!");
 
 	std::vector<VkPhysicalDevice> devices(deviceCount);
-	vkEnumeratePhysicalDevices(m_instance, &deviceCount, devices.data());
+	vkEnumeratePhysicalDevices(*m_instance, &deviceCount, devices.data());
 
 	for (const auto& device : devices) {
 		if (isDeviceSuitable(device)) {
@@ -831,7 +804,7 @@ void HelloTriangleApplication::createLogicalDevice() {
 
 
 void HelloTriangleApplication::createSurface() {
-	if (glfwCreateWindowSurface(m_instance, m_window, nullptr, &m_surface) != VK_SUCCESS) {
+	if (glfwCreateWindowSurface(*m_instance, m_window, nullptr, &m_surface) != VK_SUCCESS) {
 		throw std::runtime_error("failed to create window surface!");
 	}
 }
@@ -1838,8 +1811,8 @@ void HelloTriangleApplication::initGUI() {
 	auto queueFamilyIndices = findQueueFamilies(m_physicalDevice);
 	ImGui_ImplGlfw_InitForVulkan(m_window, true);
 	ImGui_ImplVulkan_InitInfo initInfo{
-		.ApiVersion = VK_API_VERSION_1_0, // must match appInfo.apiVersion
-		.Instance = m_instance,
+		.ApiVersion = vk::ApiVersion14, // must match appInfo.apiVersion
+		.Instance = *m_instance,
 		.PhysicalDevice = m_physicalDevice,
 		.Device = m_device,
 		.QueueFamily = queueFamilyIndices.graphicsFamily.value(),

@@ -1,11 +1,11 @@
-cmake_minimum_required(VERSION 3.30)
+cmake_minimum_required(VERSION 4.5)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_SCAN_FOR_MODULES true)
+set(CMAKE_CXX_MODULE_STD ON)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS true)
 
 project(MiniGame LANGUAGES CXX)
-
 
 find_package(Vulkan REQUIRED COMPONENTS glslc)
 find_package(glfw3 REQUIRED)

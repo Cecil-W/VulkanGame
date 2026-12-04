@@ -14,8 +14,7 @@
 //   6. In the future, to open this project again, go to File > Open > Project and select the .sln file
 
 
-#include <stdlib.h>
-#include <iostream>
+import std;
 
 import Renderer;
 
@@ -28,9 +27,9 @@ int main() {
     }
     catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;
-        return EXIT_FAILURE;
+        return 1;
     }
 
-    return EXIT_SUCCESS;
+    return 0;
 }
 

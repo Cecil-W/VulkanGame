@@ -24,11 +24,7 @@ import imgui;
 import imgui_impl_glfw;
 import imgui_impl_vulkan;
 
-
-
-/* This is not working in the current visual studio version https://github.com/KhronosGroup/Vulkan-Hpp?tab=readme-ov-file#c20-named-module
-import <vulkan/vulkan_hpp>;
-*/
+import vulkan;
 
 const auto MODEL_PATH = "models/viking_room.obj";
 const auto TEXTURE_PATH = "textures/viking_room.png";
@@ -39,7 +35,7 @@ const std::vector<const char*> validationLayers = {
 };
 
 const std::vector<const char*> deviceExtensions = {
-	VK_KHR_SWAPCHAIN_EXTENSION_NAME
+	vk::KHRSwapchainExtensionName
 };
 
 const uint32_t MAX_FRAMES_IN_FLIGHT = 2;
@@ -64,16 +60,15 @@ struct Vertex {
 	glm::vec3 color;
 	glm::vec2 texCoord;
 
-	static VkVertexInputBindingDescription getBindingDescription() {
-		VkVertexInputBindingDescription bindingDescription{};
-		bindingDescription.binding = 0;
-		bindingDescription.stride = sizeof(Vertex);
-		bindingDescription.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-
-		return bindingDescription;
+	static vk::VertexInputBindingDescription getBindingDescription() {
+		return {
+			.binding = 0,
+			.stride = sizeof(Vertex),
+			.inputRate = vk::VertexInputRate::eVertex,
+		};
 	}
 
-	static std::array<VkVertexInputAttributeDescription, 3> getAttributeDescriptions() {
+	static std::array<VkVertexInputAttributeDescription, 3> getAttributeDescriptionsold() {
 		std::array<VkVertexInputAttributeDescription, 3> attributeDescriptions{};
 		attributeDescriptions[0].binding = 0;
 		attributeDescriptions[0].location = 0;
@@ -91,6 +86,26 @@ struct Vertex {
 		attributeDescriptions[2].offset = offsetof(Vertex, texCoord);
 
 		return attributeDescriptions;
+	}
+
+	static std::array<vk::VertexInputAttributeDescription, 3> getAttributeDescriptions() {
+		// return {{
+		// 	{.location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(Vertex, pos)},
+		// 	{
+        //     .binding = 0,
+        //     .location = 1,
+        //     .format = VK_FORMAT_R32G32B32_SFLOAT,.offset = offsetof(Vertex, color),
+		// },{
+        //     .binding = 0,
+        //     .location = 2,
+        //     .format = VK_FORMAT_R32G32_SFLOAT,
+		// 	.offset = offsetof(Vertex, texCoord),},
+		// }}
+		return {{
+		{.location = 0,.binding = 0,.format = vk::Format::eR32G32B32Sfloat,.offset = offsetof(Vertex, pos)},
+		{.location = 1, .binding = 0,.format = vk::Format::eR32G32B32Sfloat,.offset = offsetof(Vertex, color)},
+		{.location = 2,.binding = 0,.format = vk::Format::eR32G32Sfloat,.offset = offsetof(Vertex, texCoord)}
+		}};
 	}
 
 	friend bool operator==(const Vertex&, const Vertex&) = default;
@@ -201,7 +216,7 @@ private:
 	std::vector<VkSemaphore> m_imageAvailableSemaphores;
 	std::vector<VkSemaphore> m_renderFinishedSemaphores;
 	std::vector<VkFence> m_inFlightFences;
-	uint32_t m_currentFrame;
+	uint32_t m_currentFrame = 0;
 
 	VkBuffer m_vertexBuffer;
 	VkDeviceMemory m_vertexBufferMemory;
@@ -805,13 +820,7 @@ void HelloTriangleApplication::createLogicalDevice() {
 	createInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
 	createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
-	if (enableValidationLayers) {
-		createInfo.enabledLayerCount = static_cast<uint32_t>(validationLayers.size());
-		createInfo.ppEnabledLayerNames = validationLayers.data();
-	}
-	else {
-		createInfo.enabledLayerCount = 0;
-	}
+	createInfo.enabledLayerCount = 0;	
 
 	if (vkCreateDevice(m_physicalDevice, &createInfo, nullptr, &m_device) != VK_SUCCESS)
 		throw std::runtime_error("failed to create logical device!");
@@ -942,10 +951,10 @@ void HelloTriangleApplication::createGraphicsPipeline() {
 	auto attributeDescriptions = Vertex::getAttributeDescriptions();
 	vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
 	vertexInputInfo.vertexBindingDescriptionCount = 1;
-	vertexInputInfo.pVertexBindingDescriptions = &bindingDescription;
+	vertexInputInfo.pVertexBindingDescriptions = reinterpret_cast<const VkVertexInputBindingDescription*>(&bindingDescription);
 	vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size());
-	vertexInputInfo.pVertexAttributeDescriptions = attributeDescriptions.data();
-
+	vertexInputInfo.pVertexAttributeDescriptions = reinterpret_cast<const VkVertexInputAttributeDescription*>(attributeDescriptions.data());
+	
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
 	inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
 	inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -1835,8 +1844,8 @@ void HelloTriangleApplication::initGUI() {
 		.Device = m_device,
 		.QueueFamily = queueFamilyIndices.graphicsFamily.value(),
 		.Queue = m_graphicsQueue,
-		//.DescriptorPool = m_descriptorPool, // TODO adapt size to acomodate imgui, see struct definition or examples for needed size
-		.DescriptorPoolSize = 5, // This causes ImGui to create and handle its own descriptor pool
+		//.DescriptorPool = m_descriptorPool,
+		.DescriptorPoolSize = 16, // This causes ImGui to create and handle its own descriptor pool
 		.MinImageCount = MAX_FRAMES_IN_FLIGHT,
 		.ImageCount = MAX_FRAMES_IN_FLIGHT,
 		.PipelineInfoMain = {

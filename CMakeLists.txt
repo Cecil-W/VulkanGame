@@ -8,6 +8,28 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS true)
 project(MiniGame LANGUAGES CXX)
 
 find_package(Vulkan REQUIRED COMPONENTS glslc)
+
+# manually create module target if it was not previously provided
+if( NOT TARGET Vulkan::HppModule )
+    add_library( Vulkan-HppModule OBJECT )
+    add_library( Vulkan::HppModule ALIAS Vulkan-HppModule )
+    target_sources( Vulkan-HppModule PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS ${Vulkan_INCLUDE_DIR}
+        FILES
+            ${Vulkan_INCLUDE_DIR}/vulkan/vulkan.cppm
+            ${Vulkan_INCLUDE_DIR}/vulkan/vulkan_video.cppm)
+    target_compile_features( Vulkan-HppModule PUBLIC cxx_std_23 )
+    set_target_properties( Vulkan-HppModule PROPERTIES CXX_MODULE_STD ON )
+    target_include_directories( Vulkan-HppModule PUBLIC ${Vulkan_INCLUDE_DIR} )
+
+    target_compile_definitions(Vulkan-HppModule PUBLIC 
+        VULKAN_HPP_NO_STRUCT_CONSTRUCTORS
+        VULKAN_HPP_HANDLE_ERROR_OUT_OF_DATE_AS_SUCCESS
+        VULKAN_HPP_CXX_MODULE_EXPERIMENTAL_WARNING
+    )
+endif()
+
 find_package(glfw3 REQUIRED)
 
 # ----- ImGui as C++20 modules (import imgui; import imgui_impl_glfw; import imgui_impl_vulkan;) -----
@@ -39,7 +61,12 @@ target_link_libraries(imgui_module PUBLIC glfw Vulkan::Vulkan)
 # ----- Game -----
 add_executable(Game)
 
-target_link_libraries(Game PRIVATE glfw Vulkan::Vulkan imgui_module)
+target_link_libraries(Game PRIVATE
+    glfw
+    Vulkan::Vulkan
+    imgui_module
+    Vulkan::HppModule
+)
 
 target_sources(Game PRIVATE
     FILE_SET CXX_MODULES
@@ -51,6 +78,10 @@ target_sources(Game
         VulkanGame.cpp
         tiny_obj_loader.h
         stb_image.h)
+
+if(MINGW)
+    target_link_options(Game PRIVATE -static)
+endif()
 
 # ----- Runtime assets: compiled into / copied next to Game.exe, so the build folder is runnable on its own -----
 include(cmake/Shaders.cmake)

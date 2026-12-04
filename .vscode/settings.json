@@ -3,4 +3,5 @@
         "--experimental-modules-support",
          "--compile-commands-dir=${workspaceFolder}/build"
     ],
+    "C_Cpp.intelliSenseEngine": "disabled"
 }

@@ -162,6 +162,7 @@ private:
 	vk::raii::Context m_context = {};
 	vk::raii::Instance m_instance = nullptr;
 	vk::raii::DebugUtilsMessengerEXT m_debugMessenger = nullptr;
+	vk::raii::SurfaceKHR m_surface = nullptr;
 
 	// existing members
 	GLFWwindow* m_window;
@@ -171,8 +172,6 @@ private:
 
 	std::vector<Vertex> vertices;
 	std::vector<uint32_t> vertexIndices;
-	
-	VkSurfaceKHR m_surface;
 
 	VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
 	VkDevice m_device;
@@ -423,6 +422,7 @@ void HelloTriangleApplication::initVulkan() {
 	createInstance();
 	setupDebugMessenger();
 	createSurface();
+
 	pickPhysicalDevice();
 	createLogicalDevice();
 	createSwapChain();
@@ -460,7 +460,7 @@ void HelloTriangleApplication::createSwapChain() {
 
 	VkSwapchainCreateInfoKHR createInfo{};
 	createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-	createInfo.surface = m_surface;
+	createInfo.surface = *m_surface;
 	createInfo.minImageCount = imageCount;
 	createInfo.imageFormat = surfaceFormat.format;
 	createInfo.imageColorSpace = surfaceFormat.colorSpace;
@@ -572,8 +572,6 @@ void HelloTriangleApplication::cleanup() {
 
 	vkDestroyDevice(m_device, nullptr);
 
-	vkDestroySurfaceKHR(*m_instance, m_surface, nullptr);
-
 	glfwDestroyWindow(m_window);
 	glfwTerminate();
 }
@@ -606,11 +604,11 @@ void HelloTriangleApplication::createInstance() {
 		instanceCreateInfo.setPEnabledLayerNames(validationLayers);
 		auto debugCreateInfo = populateDebugMessengerCreateInfo();
 		instanceCreateInfo.pNext = &debugCreateInfo;
-m_instance = m_context.createInstance(instanceCreateInfo);
+		m_instance = m_context.createInstance(instanceCreateInfo);
 	} else {
 		m_instance = m_context.createInstance(instanceCreateInfo);
 	}
-	}
+}
 
 
 bool HelloTriangleApplication::checkValidationLayerSupport() {
@@ -643,10 +641,10 @@ VKAPI_ATTR vk::Bool32 VKAPI_CALL HelloTriangleApplication::debugCallback(
 		vk::DebugUtilsMessageTypeFlagsEXT messageType,
 		const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData,
 		void* pUserData) {
-std::println(std::cerr, "[{}][{}] {}",
-vk::to_string(messageSeverity),
-vk::to_string(messageType),
-pCallbackData->pMessage);
+	std::println(std::cerr, "[{}][{}] {}",
+	             vk::to_string(messageSeverity),
+	             vk::to_string(messageType),
+	             pCallbackData->pMessage);
 	return vk::False;
 }
 
@@ -726,7 +724,7 @@ QueueFamilyIndices HelloTriangleApplication::findQueueFamilies(VkPhysicalDevice 
 
 		// check if a this device has a present queue
 		VkBool32 presentSuport = false;
-		vkGetPhysicalDeviceSurfaceSupportKHR(device, i, m_surface, &presentSuport);
+		vkGetPhysicalDeviceSurfaceSupportKHR(device, i, *m_surface, &presentSuport);
 		if (presentSuport) indices.presentFamily = i;
 
 		if (indices.isComplete()) break;
@@ -779,9 +777,11 @@ void HelloTriangleApplication::createLogicalDevice() {
 
 
 void HelloTriangleApplication::createSurface() {
-	if (glfwCreateWindowSurface(*m_instance, m_window, nullptr, &m_surface) != VK_SUCCESS) {
+	VkSurfaceKHR raw = nullptr;
+	if (glfwCreateWindowSurface(*m_instance, m_window, nullptr, &raw) != VK_SUCCESS) {
 		throw std::runtime_error("failed to create window surface!");
 	}
+	m_surface = vk::raii::SurfaceKHR{m_instance, raw};
 }
 
 bool HelloTriangleApplication::checkDeviceExtensionSupport(VkPhysicalDevice device) {
@@ -803,20 +803,20 @@ bool HelloTriangleApplication::checkDeviceExtensionSupport(VkPhysicalDevice devi
 SwapChainSupportDetails HelloTriangleApplication::querySwapChainSupport(VkPhysicalDevice device) {
 	SwapChainSupportDetails details;
 
-	vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, m_surface, &details.capabilities);
+	vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, *m_surface, &details.capabilities);
 
 	uint32_t formatCount;
-	vkGetPhysicalDeviceSurfaceFormatsKHR(device, m_surface, &formatCount, nullptr);
+	vkGetPhysicalDeviceSurfaceFormatsKHR(device, *m_surface, &formatCount, nullptr);
 	if (formatCount != 0) {
 		details.formats.resize(formatCount);
-		vkGetPhysicalDeviceSurfaceFormatsKHR(device, m_surface, &formatCount, details.formats.data());
+		vkGetPhysicalDeviceSurfaceFormatsKHR(device, *m_surface, &formatCount, details.formats.data());
 	}
 
 	uint32_t presentModeCount;
-	vkGetPhysicalDeviceSurfacePresentModesKHR(device, m_surface, &presentModeCount, nullptr);
+	vkGetPhysicalDeviceSurfacePresentModesKHR(device, *m_surface, &presentModeCount, nullptr);
 	if (presentModeCount != 0) {
 		details.presentModes.resize(presentModeCount);
-		vkGetPhysicalDeviceSurfacePresentModesKHR(device, m_surface, &presentModeCount, details.presentModes.data());
+		vkGetPhysicalDeviceSurfacePresentModesKHR(device, *m_surface, &presentModeCount, details.presentModes.data());
 	}
 
 	return details;

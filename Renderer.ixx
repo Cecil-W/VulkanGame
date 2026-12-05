@@ -50,9 +50,9 @@ struct QueueFamilyIndices {
 };
 
 struct SwapChainSupportDetails {
-	VkSurfaceCapabilitiesKHR capabilities;
-	std::vector<VkSurfaceFormatKHR> formats;
-	std::vector<VkPresentModeKHR> presentModes;
+	vk::SurfaceCapabilitiesKHR capabilities;
+	std::vector<vk::SurfaceFormat2KHR> formats;
+	std::vector<vk::PresentModeKHR> presentModes;
 };
 
 struct Vertex {
@@ -163,6 +163,7 @@ private:
 	vk::raii::Instance m_instance = nullptr;
 	vk::raii::DebugUtilsMessengerEXT m_debugMessenger = nullptr;
 	vk::raii::SurfaceKHR m_surface = nullptr;
+	vk::raii::PhysicalDevice m_physicalDevice = nullptr;
 
 	// existing members
 	GLFWwindow* m_window;
@@ -173,7 +174,6 @@ private:
 	std::vector<Vertex> vertices;
 	std::vector<uint32_t> vertexIndices;
 
-	VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
 	VkDevice m_device;
 
 	// these two will probably be the same, could test if they are the same because this would be faster (see chapter surface creation)
@@ -229,21 +229,15 @@ private:
 
 
 	void initWindow(const int width, const int height);
-
 	void initVulkan();
-
 	void mainLoop();
-
 	void cleanup();
 
-	/// <summary>
-	/// creates a vulkan instance
-	/// </summary>
 	void createInstance();
 
 	bool checkValidationLayerSupport();
 
-	[[nodiscard]] std::vector<const char*> getRequiredExtensions();
+	[[nodiscard]] std::vector<const char*> getRequiredInstanceExtensions();
 
 	static VKAPI_ATTR vk::Bool32 VKAPI_CALL debugCallback(
 		vk::DebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
@@ -255,26 +249,18 @@ private:
 
 	void setupDebugMessenger();
 
+	void createSurface();
+	
+	// physical device helpers
 	void pickPhysicalDevice();
-
-	bool isDeviceSuitable(VkPhysicalDevice device);
-
-	/// <summary>
-	/// tests if device supports the needed command queues 
-	/// </summary>
-	QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
+	bool isDeviceSuitable(const vk::raii::PhysicalDevice& physicalDevice);
+	QueueFamilyIndices findQueueFamilies(const vk::raii::PhysicalDevice& physicalDevice);
+	static bool checkDeviceExtensionSupport(const vk::raii::PhysicalDevice& physicalDevice);
+	SwapChainSupportDetails querySwapChainSupport(const vk::raii::PhysicalDevice&  physicalDevice);
+	vk::SurfaceFormatKHR chooseSwapSurfaceFormat(const std::vector<vk::SurfaceFormat2KHR>& availableFormats);
+	vk::PresentModeKHR chooseSwapPresentMode(const std::vector<vk::PresentModeKHR>& availablePresentModes);
 
 	void createLogicalDevice();
-
-	void createSurface();
-
-	bool checkDeviceExtensionSupport(VkPhysicalDevice device);
-
-	SwapChainSupportDetails querySwapChainSupport(VkPhysicalDevice device);
-
-	VkSurfaceFormatKHR chooseSwapSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& availableFormats);
-
-	VkPresentModeKHR chooseSwapPresentMode(const std::vector<VkPresentModeKHR>& availablePresentModes);
 
 	VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities);
 
@@ -422,9 +408,9 @@ void HelloTriangleApplication::initVulkan() {
 	createInstance();
 	setupDebugMessenger();
 	createSurface();
-
 	pickPhysicalDevice();
 	createLogicalDevice();
+
 	createSwapChain();
 	createImageViews();
 	createRenderPass();
@@ -450,7 +436,7 @@ void HelloTriangleApplication::createSwapChain() {
 	SwapChainSupportDetails swapChainSupport = querySwapChainSupport(m_physicalDevice);
 
 	VkSurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(swapChainSupport.formats);
-	VkPresentModeKHR presentMode = chooseSwapPresentMode(swapChainSupport.presentModes);
+	VkPresentModeKHR presentMode = static_cast<VkPresentModeKHR>(chooseSwapPresentMode(swapChainSupport.presentModes));
 	VkExtent2D extent = chooseSwapExtent(swapChainSupport.capabilities);
 
 	uint32_t imageCount = swapChainSupport.capabilities.minImageCount + 1;
@@ -481,7 +467,7 @@ void HelloTriangleApplication::createSwapChain() {
 		createInfo.pQueueFamilyIndices = nullptr; // Optional
 	}
 
-	createInfo.preTransform = swapChainSupport.capabilities.currentTransform;
+	createInfo.preTransform = static_cast<VkSurfaceTransformFlagBitsKHR>(swapChainSupport.capabilities.currentTransform);
 	createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
 	createInfo.presentMode = presentMode;
 	createInfo.clipped = VK_TRUE;
@@ -592,7 +578,7 @@ void HelloTriangleApplication::createInstance() {
 		.apiVersion = vk::ApiVersion14,
 	};
 
-	auto extensions = getRequiredExtensions();
+	auto extensions = getRequiredInstanceExtensions();
 
 	vk::InstanceCreateInfo instanceCreateInfo{
 		.pApplicationInfo = &appInfo,
@@ -615,20 +601,20 @@ bool HelloTriangleApplication::checkValidationLayerSupport() {
 	auto availableLayers = m_context.enumerateInstanceLayerProperties();
 	return std::ranges::all_of(validationLayers, [&](const char* wanted) {
 		return std::ranges::any_of(availableLayers, [&](const vk::LayerProperties& p) {
-			return std::strcmp(p.layerName, wanted) == 0;
+			return std::string_view{p.layerName} == wanted;
       	});
   	});
 }
 
 
 [[nodiscard]]
-std::vector<const char*> HelloTriangleApplication::getRequiredExtensions() {
+std::vector<const char*> HelloTriangleApplication::getRequiredInstanceExtensions() {
 	uint32_t glfwExtensionCount = 0;
 	const char** glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
 
 	// vvvv == vector (first, last)
 	std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
-
+	extensions.push_back(vk::KHRGetSurfaceCapabilities2ExtensionName);
 	if constexpr (enableValidationLayers) {
 		extensions.push_back(vk::EXTDebugUtilsExtensionName);
 	}
@@ -663,73 +649,50 @@ vk::DebugUtilsMessengerCreateInfoEXT HelloTriangleApplication::populateDebugMess
 void HelloTriangleApplication::setupDebugMessenger() {
 	if constexpr (!enableValidationLayers) return;
  
-
-	auto createInfo = populateDebugMessengerCreateInfo();
-	
+	auto createInfo = populateDebugMessengerCreateInfo();	
 	m_debugMessenger = m_instance.createDebugUtilsMessengerEXT(createInfo);
 }
 
 
 void HelloTriangleApplication::pickPhysicalDevice() {
-	uint32_t deviceCount = 0;
-	vkEnumeratePhysicalDevices(*m_instance, &deviceCount, nullptr);
-	if (deviceCount == 0) throw std::runtime_error("failed to find GPUs with Vulkan Support!");
-
-	std::vector<VkPhysicalDevice> devices(deviceCount);
-	vkEnumeratePhysicalDevices(*m_instance, &deviceCount, devices.data());
-
-	for (const auto& device : devices) {
-		if (isDeviceSuitable(device)) {
-			m_physicalDevice = device;
-			break;
-		}
-	}
-
-	if (m_physicalDevice == VK_NULL_HANDLE) throw std::runtime_error("failed to find suitable GPU!");
+	auto physicalDevices = m_instance.enumeratePhysicalDevices();
+	if (physicalDevices.empty()) throw std::runtime_error("failed to find GPUs with Vulkan Support!");
+	
+	auto suitable_devices = std::ranges::find_if(physicalDevices, [&](auto const & device){return isDeviceSuitable(device);});	
+	if (suitable_devices == physicalDevices.end()) {throw std::runtime_error("failed to find suitable GPU!");}
+	m_physicalDevice = *suitable_devices;
 }
 
 
-bool HelloTriangleApplication::isDeviceSuitable(VkPhysicalDevice device) {
-	QueueFamilyIndices indices = findQueueFamilies(device);
+bool HelloTriangleApplication::isDeviceSuitable(const vk::raii::PhysicalDevice& physicalDevice) {
+	auto indices = findQueueFamilies(physicalDevice);
+	if (!indices.isComplete()) return false;
+	if (!checkDeviceExtensionSupport(physicalDevice)) return false;
 
-	bool extensionsSupported = checkDeviceExtensionSupport(device);
+	auto swapChainSupport = querySwapChainSupport(physicalDevice);
+	if (swapChainSupport.formats.empty() || swapChainSupport.presentModes.empty()) return false;
+	
+	auto featuresChain = physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan13Features>();
 
-	bool swapChainAdequate = false;
-	if (extensionsSupported) {
-		SwapChainSupportDetails swapChainSupport = querySwapChainSupport(device);
-		swapChainAdequate = !swapChainSupport.formats.empty() && !swapChainSupport.presentModes.empty();
-	}
-
-	VkPhysicalDeviceFeatures supportedFeatures;
-	vkGetPhysicalDeviceFeatures(device, &supportedFeatures);
-
-	return indices.isComplete() && extensionsSupported && swapChainAdequate && supportedFeatures.samplerAnisotropy;
+	// TODO for dynamic rendering: test the feature support
+	return featuresChain.get().features.samplerAnisotropy;
 }
 
 
-QueueFamilyIndices HelloTriangleApplication::findQueueFamilies(VkPhysicalDevice device) {
+QueueFamilyIndices HelloTriangleApplication::findQueueFamilies(const vk::raii::PhysicalDevice& physicalDevice) {
 	QueueFamilyIndices indices;
 
-	uint32_t queueFamiliesCount = 0;
-	vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamiliesCount, nullptr);
-	std::vector<VkQueueFamilyProperties> queueFamilies(queueFamiliesCount);
-	vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamiliesCount, queueFamilies.data());
+	auto queueFamilies = physicalDevice.getQueueFamilyProperties2();
 
-
-	int i = 0;
-	for (const auto& queueFamily : queueFamilies) {
-		if (queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) {
-			indices.graphicsFamily = i;
+	// checking which queue familiy has graphics capability and can present on our surface
+	for (auto [i, queueFamily] : std::views::enumerate(queueFamilies)) {
+		auto index = static_cast<uint32_t>(i);
+		if (queueFamily.queueFamilyProperties.queueFlags & vk::QueueFlagBits::eGraphics) {
+			indices.graphicsFamily = index;
 		}
-
-		// check if a this device has a present queue
-		VkBool32 presentSuport = false;
-		vkGetPhysicalDeviceSurfaceSupportKHR(device, i, *m_surface, &presentSuport);
-		if (presentSuport) indices.presentFamily = i;
-
+		// check if this device has a present queue
+		if (physicalDevice.getSurfaceSupportKHR(index, *m_surface)) {indices.presentFamily = index;}
 		if (indices.isComplete()) break;
-
-		i++;
 	}
 
 	return indices;
@@ -768,7 +731,7 @@ void HelloTriangleApplication::createLogicalDevice() {
 
 	createInfo.enabledLayerCount = 0;	
 
-	if (vkCreateDevice(m_physicalDevice, &createInfo, nullptr, &m_device) != VK_SUCCESS)
+	if (vkCreateDevice(*m_physicalDevice, &createInfo, nullptr, &m_device) != VK_SUCCESS)
 		throw std::runtime_error("failed to create logical device!");
 	m_graphicsQueueIndex = indices.graphicsFamily.value();
 	vkGetDeviceQueue(m_device, m_graphicsQueueIndex, 0, &m_graphicsQueue);
@@ -784,62 +747,45 @@ void HelloTriangleApplication::createSurface() {
 	m_surface = vk::raii::SurfaceKHR{m_instance, raw};
 }
 
-bool HelloTriangleApplication::checkDeviceExtensionSupport(VkPhysicalDevice device) {
-	uint32_t extensionsCount;
-	vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionsCount, nullptr);
+bool HelloTriangleApplication::checkDeviceExtensionSupport(const vk::raii::PhysicalDevice& physicalDevice) {
+	auto availableExtensions = physicalDevice.enumerateDeviceExtensionProperties();
 
-	std::vector<VkExtensionProperties> availableExtensions(extensionsCount);
-	vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionsCount, availableExtensions.data());
-
-	std::set<std::string> requiredExtensions(deviceExtensions.begin(), deviceExtensions.end());
-
-	for (const auto& extension : availableExtensions) {
-		requiredExtensions.erase(extension.extensionName);
-	}
-
-	return requiredExtensions.empty();
+	return std::ranges::all_of(deviceExtensions, [&](const char* wanted) {
+		return std::ranges::any_of(availableExtensions, [&](const vk::ExtensionProperties& ext) {
+			return std::string_view{ext.extensionName} == wanted;
+      	});
+  	});
 }
 
-SwapChainSupportDetails HelloTriangleApplication::querySwapChainSupport(VkPhysicalDevice device) {
+SwapChainSupportDetails HelloTriangleApplication::querySwapChainSupport(const vk::raii::PhysicalDevice& physicalDevice) {
 	SwapChainSupportDetails details;
+	vk::PhysicalDeviceSurfaceInfo2KHR surfaceInfo = {.surface = *m_surface};
 
-	vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, *m_surface, &details.capabilities);
-
-	uint32_t formatCount;
-	vkGetPhysicalDeviceSurfaceFormatsKHR(device, *m_surface, &formatCount, nullptr);
-	if (formatCount != 0) {
-		details.formats.resize(formatCount);
-		vkGetPhysicalDeviceSurfaceFormatsKHR(device, *m_surface, &formatCount, details.formats.data());
-	}
-
-	uint32_t presentModeCount;
-	vkGetPhysicalDeviceSurfacePresentModesKHR(device, *m_surface, &presentModeCount, nullptr);
-	if (presentModeCount != 0) {
-		details.presentModes.resize(presentModeCount);
-		vkGetPhysicalDeviceSurfacePresentModesKHR(device, *m_surface, &presentModeCount, details.presentModes.data());
-	}
+	details.capabilities = physicalDevice.getSurfaceCapabilities2KHR(surfaceInfo).surfaceCapabilities;
+	details.formats = physicalDevice.getSurfaceFormats2KHR(surfaceInfo);
+	details.presentModes = physicalDevice.getSurfacePresentModesKHR(m_surface);
 
 	return details;
 }
 
-VkSurfaceFormatKHR HelloTriangleApplication::chooseSwapSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& availableFormats) {
+vk::SurfaceFormatKHR HelloTriangleApplication::chooseSwapSurfaceFormat(const std::vector<vk::SurfaceFormat2KHR>& availableFormats) {
 	for (const auto& availableFormat : availableFormats) {
-		if (availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB && availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-			return availableFormat;
+		if (availableFormat.surfaceFormat.format == vk::Format::eB8G8R8A8Srgb && availableFormat.surfaceFormat.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear) {
+			return availableFormat.surfaceFormat;
 		}
 	}
 
-	return availableFormats[0];
+	return availableFormats[0].surfaceFormat;
 }
 
-VkPresentModeKHR HelloTriangleApplication::chooseSwapPresentMode(const std::vector<VkPresentModeKHR>& availablePresentModes) {
+vk::PresentModeKHR HelloTriangleApplication::chooseSwapPresentMode(const std::vector<vk::PresentModeKHR>& availablePresentModes) {
 	for (const auto& availablePresentMode : availablePresentModes) {
-		if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
+		if (availablePresentMode == vk::PresentModeKHR::eMailbox) {
 			return availablePresentMode;
 		}
 	}
 
-	return VK_PRESENT_MODE_FIFO_KHR;
+	return vk::PresentModeKHR::eFifo;
 }
 
 VkExtent2D HelloTriangleApplication::chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities) {
@@ -1556,7 +1502,7 @@ VkShaderModule HelloTriangleApplication::createShaderModule(const std::vector<ch
 
 uint32_t HelloTriangleApplication::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) {
 	VkPhysicalDeviceMemoryProperties memProperties;
-	vkGetPhysicalDeviceMemoryProperties(m_physicalDevice, &memProperties);
+	vkGetPhysicalDeviceMemoryProperties(*m_physicalDevice, &memProperties);
 
 	for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
 		if ((typeFilter & (1 << i)) && (memProperties.memoryTypes[i].propertyFlags & properties) == properties) {
@@ -1696,7 +1642,7 @@ void HelloTriangleApplication::createTextureSampler() {
 	samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
 	samplerInfo.anisotropyEnable = VK_TRUE;
 	VkPhysicalDeviceProperties properties{};
-	vkGetPhysicalDeviceProperties(m_physicalDevice, &properties);
+	vkGetPhysicalDeviceProperties(*m_physicalDevice, &properties);
 	samplerInfo.maxAnisotropy = properties.limits.maxSamplerAnisotropy;
 	samplerInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
 	samplerInfo.unnormalizedCoordinates = VK_FALSE;
@@ -1727,7 +1673,7 @@ void HelloTriangleApplication::createDepthResources() {
 VkFormat HelloTriangleApplication::findSupportedFormat(const std::vector<VkFormat>& candidates, VkImageTiling tiling, VkFormatFeatureFlags features) const {
 	for (auto format : candidates) {
 		VkFormatProperties properties;
-		vkGetPhysicalDeviceFormatProperties(m_physicalDevice, format, &properties);
+		vkGetPhysicalDeviceFormatProperties(*m_physicalDevice, format, &properties);
 		if (tiling == VK_IMAGE_TILING_LINEAR && (properties.linearTilingFeatures & features) == features) {
 			return format;
 		}
@@ -1788,7 +1734,7 @@ void HelloTriangleApplication::initGUI() {
 	ImGui_ImplVulkan_InitInfo initInfo{
 		.ApiVersion = vk::ApiVersion14, // must match appInfo.apiVersion
 		.Instance = *m_instance,
-		.PhysicalDevice = m_physicalDevice,
+		.PhysicalDevice = *m_physicalDevice,
 		.Device = m_device,
 		.QueueFamily = queueFamilyIndices.graphicsFamily.value(),
 		.Queue = m_graphicsQueue,
@@ -1879,7 +1825,7 @@ void HelloTriangleApplication::copyBufferToImage(VkBuffer buffer, VkImage image,
 void HelloTriangleApplication::generateMipmaps(VkImage image, VkFormat imageFormat, int32_t texWidth, int32_t texHeight, uint32_t mipLevels) {
 	// Check if image format supports linear blitting
 	VkFormatProperties formatProperties;
-	vkGetPhysicalDeviceFormatProperties(m_physicalDevice, imageFormat, &formatProperties);
+	vkGetPhysicalDeviceFormatProperties(*m_physicalDevice, imageFormat, &formatProperties);
 	if (!(formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
 		throw std::runtime_error("texture image format does not support linear blitting!");
 	}

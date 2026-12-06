@@ -1,0 +1,5 @@
+# Commits listed here are skipped by `git blame` (pure formatting changes).
+# Add the full commit hash of each formatting commit on its own line, e.g.:
+#
+# # Apply clang-format
+# 0123456789abcdef0123456789abcdef01234567

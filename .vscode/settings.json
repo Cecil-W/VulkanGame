@@ -1,7 +1,8 @@
 {
     "clangd.arguments": [
         "--experimental-modules-support",
-         "--compile-commands-dir=${workspaceFolder}/build"
+        "--compile-commands-dir=${workspaceFolder}/build"
     ],
-    "C_Cpp.intelliSenseEngine": "disabled"
+    "C_Cpp.intelliSenseEngine": "disabled",
+    "editor.formatOnSave": true,
 }

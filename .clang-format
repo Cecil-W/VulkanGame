@@ -1,0 +1,19 @@
+BasedOnStyle: LLVM
+Standard: Latest
+
+# Match existing style
+ColumnLimit: 120
+BreakBeforeBraces: Attach
+IndentWidth: 4
+
+# Readability
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortLoopsOnASingleLine: false
+AlwaysBreakTemplateDeclarations: Yes
+PointerAlignment: Left
+Cpp11BracedListStyle: true
+InsertBraces: false
+
+# Includes / imports
+SortIncludes: CaseSensitive
+# IncludeBlocks: Preserve

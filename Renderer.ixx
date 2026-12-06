@@ -168,6 +168,13 @@ private:
 	// these two will probably be the same, could test if they are the same because this would be faster (see chapter surface creation)
 	vk::raii::Queue m_graphicsQueue = nullptr;
 	vk::raii::Queue m_presentQueue = nullptr;
+	uint32_t m_graphicsQueueIndex = 0;
+	vk::raii::SwapchainKHR m_swapChain = nullptr;
+	std::vector<vk::Image> m_swapChainImages;
+	vk::Format m_swapChainImageFormat;
+	vk::Extent2D m_swapChainExtent;
+	std::vector<VkImageView> m_swapChainImageViews;// TODO convert to vk::
+	std::vector<VkFramebuffer> m_swapChainFramebuffers;// TODO convert to vk::
 
 	// existing members
 	GLFWwindow* m_window;
@@ -177,17 +184,6 @@ private:
 
 	std::vector<Vertex> vertices;
 	std::vector<uint32_t> vertexIndices;
-
-
-
-	uint32_t m_graphicsQueueIndex;
-
-	VkSwapchainKHR m_swapChain;
-	std::vector<VkImage> m_swapChainImages;
-	VkFormat m_swapChainImageFormat;
-	VkExtent2D m_swapChainExtent;
-	std::vector<VkImageView> m_swapChainImageViews;
-	std::vector<VkFramebuffer> m_swapChainFramebuffers;
 
 	VkRenderPass m_renderPass;
 	VkDescriptorSetLayout m_descriptorSetLayout;
@@ -262,7 +258,7 @@ private:
 
 	void createLogicalDevice();
 
-	VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities);
+	vk::Extent2D chooseSwapExtent(const vk::SurfaceCapabilitiesKHR& capabilities);
 
 	void createSwapChain();
 
@@ -433,56 +429,49 @@ void HelloTriangleApplication::initVulkan() {
 }
 
 void HelloTriangleApplication::createSwapChain() {
-	SwapChainSupportDetails swapChainSupport = querySwapChainSupport(m_physicalDevice);
+	auto swapChainSupport = querySwapChainSupport(m_physicalDevice);
 
-	VkSurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(swapChainSupport.formats);
-	VkPresentModeKHR presentMode = static_cast<VkPresentModeKHR>(chooseSwapPresentMode(swapChainSupport.presentModes));
-	VkExtent2D extent = chooseSwapExtent(swapChainSupport.capabilities);
+	auto surfaceFormat = chooseSwapSurfaceFormat(swapChainSupport.formats);
+	auto presentMode = chooseSwapPresentMode(swapChainSupport.presentModes);
+	auto extent = chooseSwapExtent(swapChainSupport.capabilities);
 
 	uint32_t imageCount = swapChainSupport.capabilities.minImageCount + 1;
 	if (swapChainSupport.capabilities.maxImageCount > 0 && imageCount > swapChainSupport.capabilities.maxImageCount) {
 		imageCount = swapChainSupport.capabilities.maxImageCount;
 	}
 
-	VkSwapchainCreateInfoKHR createInfo{};
-	createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-	createInfo.surface = *m_surface;
-	createInfo.minImageCount = imageCount;
-	createInfo.imageFormat = surfaceFormat.format;
-	createInfo.imageColorSpace = surfaceFormat.colorSpace;
-	createInfo.imageExtent = extent;
-	createInfo.imageArrayLayers = 1;
-	createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+	vk::SwapchainCreateInfoKHR swapChainCreateInfo{
+		.surface = *m_surface,
+		.minImageCount = imageCount,
+		.imageFormat = surfaceFormat.format,
+		.imageColorSpace = surfaceFormat.colorSpace,
+		.imageExtent = extent,
+		.imageArrayLayers = 1,
+		.imageUsage = vk::ImageUsageFlagBits::eColorAttachment,
+		.imageSharingMode = vk::SharingMode::eExclusive,
+		.preTransform = swapChainSupport.capabilities.currentTransform,
+		.compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque,
+		.presentMode = presentMode,
+		.clipped = true,
+		.oldSwapchain = nullptr,
+	};
 
+	// we initialize with the default of shared graphics and present queue above, and if not adapt it here
 	QueueFamilyIndices indices = findQueueFamilies(m_physicalDevice);
 	uint32_t queueFamilyIndices[] = { indices.graphicsFamily.value(), indices.presentFamily.value() };
 	if (indices.graphicsFamily != indices.presentFamily) {
-		createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
-		createInfo.queueFamilyIndexCount = 2;
-		createInfo.pQueueFamilyIndices = queueFamilyIndices;
-	}
-	else {
-		createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-		createInfo.queueFamilyIndexCount = 0; // Optional
-		createInfo.pQueueFamilyIndices = nullptr; // Optional
+		swapChainCreateInfo.imageSharingMode = vk::SharingMode::eConcurrent;
+		swapChainCreateInfo.queueFamilyIndexCount = 2;
+		swapChainCreateInfo.pQueueFamilyIndices = queueFamilyIndices;
 	}
 
-	createInfo.preTransform = static_cast<VkSurfaceTransformFlagBitsKHR>(swapChainSupport.capabilities.currentTransform);
-	createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-	createInfo.presentMode = presentMode;
-	createInfo.clipped = VK_TRUE;
-	createInfo.oldSwapchain = VK_NULL_HANDLE;
-
-	if (vkCreateSwapchainKHR(*m_device, &createInfo, nullptr, &m_swapChain) != VK_SUCCESS) {
-		throw std::runtime_error("failed to create swap chain!");
-	}
-
-	vkGetSwapchainImagesKHR(*m_device, m_swapChain, &imageCount, nullptr);
-	m_swapChainImages.resize(imageCount);
-	vkGetSwapchainImagesKHR(*m_device, m_swapChain, &imageCount, m_swapChainImages.data());
+	m_swapChain = m_device.createSwapchainKHR(swapChainCreateInfo);
 	m_swapChainImageFormat = surfaceFormat.format;
 	m_swapChainExtent = extent;
+
+	m_swapChainImages = m_swapChain.getImages();
 }
+
 
 void HelloTriangleApplication::mainLoop() {
 	while (!glfwWindowShouldClose(m_window)) {
@@ -707,22 +696,22 @@ void HelloTriangleApplication::createLogicalDevice() {
 	float queuePriority = 1.0f;
 	for (uint32_t queueFamily : uniqueQueueFamilies) {
 		queueCreateInfos.push_back({
-.queueFamilyIndex = queueFamily,
-.queueCount = 1,
-.pQueuePriorities = &queuePriority,
+			.queueFamilyIndex = queueFamily,
+			.queueCount = 1,
+			.pQueuePriorities = &queuePriority,
 		});
 	}
 
 	// maybe this should be combined with the features in 'isDeviceSuitable'
 	vk::PhysicalDeviceFeatures deviceFeatures{
-.samplerAnisotropy = vk::True,
+		.samplerAnisotropy = vk::True,
 	};
 
 	vk::DeviceCreateInfo createInfo{
-.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size()),
-.pQueueCreateInfos = queueCreateInfos.data(),
+		.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size()),
+		.pQueueCreateInfos = queueCreateInfos.data(),
 		.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
-.ppEnabledExtensionNames = deviceExtensions.data(),
+		.ppEnabledExtensionNames = deviceExtensions.data(),
 		.pEnabledFeatures = &deviceFeatures,
 	};
 
@@ -764,42 +753,27 @@ SwapChainSupportDetails HelloTriangleApplication::querySwapChainSupport(const vk
 }
 
 vk::SurfaceFormatKHR HelloTriangleApplication::chooseSwapSurfaceFormat(const std::vector<vk::SurfaceFormat2KHR>& availableFormats) {
-	for (const auto& availableFormat : availableFormats) {
-		if (availableFormat.surfaceFormat.format == vk::Format::eB8G8R8A8Srgb && availableFormat.surfaceFormat.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear) {
-			return availableFormat.surfaceFormat;
-		}
-	}
+	constexpr vk::SurfaceFormatKHR wantedFormat = {.format = vk::Format::eB8G8R8A8Srgb, .colorSpace = vk::ColorSpaceKHR::eSrgbNonlinear,};
 
-	return availableFormats[0].surfaceFormat;
+	auto it = std::ranges::find(availableFormats, wantedFormat, &vk::SurfaceFormat2KHR::surfaceFormat);
+	return it != availableFormats.end() ? it->surfaceFormat : availableFormats[0].surfaceFormat;
 }
 
 vk::PresentModeKHR HelloTriangleApplication::chooseSwapPresentMode(const std::vector<vk::PresentModeKHR>& availablePresentModes) {
-	for (const auto& availablePresentMode : availablePresentModes) {
-		if (availablePresentMode == vk::PresentModeKHR::eMailbox) {
-			return availablePresentMode;
-		}
-	}
-
-	return vk::PresentModeKHR::eFifo;
+	return std::ranges::contains(availablePresentModes, vk::PresentModeKHR::eMailbox) ? vk::PresentModeKHR::eMailbox : vk::PresentModeKHR::eFifo;
 }
 
-VkExtent2D HelloTriangleApplication::chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities) {
+vk::Extent2D HelloTriangleApplication::chooseSwapExtent(const vk::SurfaceCapabilitiesKHR& capabilities) {
 	if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max()) {
 		return capabilities.currentExtent;
-	}
-	else {
+	} else {
 		int width, height;
 		glfwGetFramebufferSize(m_window, &width, &height);
 
-		VkExtent2D actualExtent = {
-			static_cast<uint32_t>(width),
-			static_cast<uint32_t>(height)
+		return {
+			.width =  std::clamp(static_cast<uint32_t>(width), capabilities.minImageExtent.height, capabilities.maxImageExtent.height),
+			.height = std::clamp(static_cast<uint32_t>(height), capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
 		};
-
-		actualExtent.width = std::clamp(actualExtent.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width);
-		actualExtent.height = std::clamp(actualExtent.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
-
-		return actualExtent;
 	}
 }
 
@@ -809,7 +783,7 @@ void HelloTriangleApplication::createImageViews() {
 	m_swapChainImageViews.resize(swapChainImageCount);
 
 	for (size_t i = 0; i < swapChainImageCount; i++) {
-		m_swapChainImageViews[i] = createImageView(m_swapChainImages[i], m_swapChainImageFormat, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+		m_swapChainImageViews[i] = createImageView(m_swapChainImages[i],static_cast<VkFormat>(m_swapChainImageFormat), VK_IMAGE_ASPECT_COLOR_BIT, 1);
 	}
 }
 
@@ -962,7 +936,7 @@ std::vector<char> HelloTriangleApplication::readFile(const char* filename) {
 
 void HelloTriangleApplication::createRenderPass() {
 	VkAttachmentDescription colorAttachment{};
-	colorAttachment.format = m_swapChainImageFormat;
+	colorAttachment.format = static_cast<VkFormat>(m_swapChainImageFormat);
 	colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
 	colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 	colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -1130,7 +1104,7 @@ void HelloTriangleApplication::drawFrame() {
 	vkWaitForFences(*m_device, 1, &m_inFlightFences[m_currentFrame], VK_TRUE, std::numeric_limits<uint64_t>::max());
 
 	uint32_t imageIndex;
-	VkResult result = vkAcquireNextImageKHR(*m_device, m_swapChain, std::numeric_limits<uint64_t>::max(), m_imageAvailableSemaphores[m_currentFrame], VK_NULL_HANDLE, &imageIndex);
+	VkResult result = vkAcquireNextImageKHR(*m_device, *m_swapChain, std::numeric_limits<uint64_t>::max(), m_imageAvailableSemaphores[m_currentFrame], VK_NULL_HANDLE, &imageIndex);
 
 	if (result == VK_ERROR_OUT_OF_DATE_KHR) {
 		recreateSwapChain();
@@ -1168,7 +1142,7 @@ void HelloTriangleApplication::drawFrame() {
 	presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
 	presentInfo.waitSemaphoreCount = 1;
 	presentInfo.pWaitSemaphores = signalSemaphores;
-	VkSwapchainKHR swapChains[] = { m_swapChain };
+	VkSwapchainKHR swapChains[] = { *m_swapChain };
 	presentInfo.swapchainCount = 1;
 	presentInfo.pSwapchains = swapChains;
 	presentInfo.pImageIndices = &imageIndex;
@@ -1239,8 +1213,6 @@ void HelloTriangleApplication::cleanupSwapChain() {
 	for (auto imageView : m_swapChainImageViews) {
 		vkDestroyImageView(*m_device, imageView, nullptr);
 	}
-
-	vkDestroySwapchainKHR(*m_device, m_swapChain, nullptr);
 }
 
 void HelloTriangleApplication::framebufferResizeCallback(GLFWwindow* window, [[maybe_unused]] int width, [[maybe_unused]] int height) {

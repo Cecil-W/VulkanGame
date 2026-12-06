@@ -167,7 +167,7 @@ export class HelloTriangleApplication {
     std::vector<vk::Image> m_swapChainImages;
     vk::Format m_swapChainImageFormat;
     vk::Extent2D m_swapChainExtent;
-    std::vector<VkImageView> m_swapChainImageViews;     // TODO convert to vk::
+    std::vector<vk::raii::ImageView> m_swapChainImageViews;
     std::vector<VkFramebuffer> m_swapChainFramebuffers; // TODO convert to vk::
 
     // existing members
@@ -203,11 +203,11 @@ export class HelloTriangleApplication {
     uint32_t m_mipLevels;
     VkImage m_textureImage;
     VkDeviceMemory m_textureImageMemory;
-    VkImageView m_textureImageView;
+    vk::raii::ImageView m_textureImageView = nullptr;
 
     VkImage m_depthImage;
     VkDeviceMemory m_depthImageMemory;
-    VkImageView m_depthImageView;
+    vk::raii::ImageView m_depthImageView = nullptr;
 
     VkSampler m_textureSampler;
 
@@ -324,7 +324,8 @@ export class HelloTriangleApplication {
 
     void createTextureImageView();
 
-    VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspectFlags, uint32_t mipLevels);
+    vk::raii::ImageView createImageView(vk::Image image, vk::Format format, vk::ImageAspectFlags aspectFlags,
+                                        uint32_t mipLevels);
 
     void createTextureSampler();
 
@@ -402,9 +403,9 @@ void HelloTriangleApplication::initVulkan() {
     createSurface();
     pickPhysicalDevice();
     createLogicalDevice();
-
     createSwapChain();
     createImageViews();
+
     createRenderPass();
     createDescriptorSetLayout();
     createGraphicsPipeline();
@@ -450,7 +451,7 @@ void HelloTriangleApplication::createSwapChain() {
         .compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque,
         .presentMode = presentMode,
         .clipped = true,
-        .oldSwapchain = nullptr,
+        .oldSwapchain = *m_swapChain, // on the first init its nullptr, otherwise we pass it correctly
     };
 
     // we initialize with the default of shared graphics and present queue above,
@@ -506,8 +507,8 @@ void HelloTriangleApplication::cleanup() {
     cleanupSwapChain();
 
     vkDestroySampler(*m_device, m_textureSampler, nullptr);
-    vkDestroyImageView(*m_device, m_textureImageView, nullptr);
 
+    m_textureImageView = nullptr;
     vkDestroyImage(*m_device, m_textureImage, nullptr);
     vkFreeMemory(*m_device, m_textureImageMemory, nullptr);
 
@@ -776,12 +777,11 @@ vk::Extent2D HelloTriangleApplication::chooseSwapExtent(const vk::SurfaceCapabil
 }
 
 void HelloTriangleApplication::createImageViews() {
-    const size_t swapChainImageCount = m_swapChainImages.size();
-    m_swapChainImageViews.resize(swapChainImageCount);
+    m_swapChainImageViews.clear();
 
-    for (size_t i = 0; i < swapChainImageCount; i++) {
-        m_swapChainImageViews[i] = createImageView(m_swapChainImages[i], static_cast<VkFormat>(m_swapChainImageFormat),
-                                                   VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    for (auto const& image : m_swapChainImages) {
+        m_swapChainImageViews.emplace_back(
+            createImageView(image, m_swapChainImageFormat, vk::ImageAspectFlagBits::eColor, 1));
     }
 }
 
@@ -998,7 +998,7 @@ void HelloTriangleApplication::createFrameBuffers() {
     m_swapChainFramebuffers.resize(swapChainImageCount);
 
     for (size_t i = 0; i < swapChainImageCount; i++) {
-        std::array<VkImageView, 2> attachments = {m_swapChainImageViews[i], m_depthImageView};
+        std::array<VkImageView, 2> attachments = {*m_swapChainImageViews[i], *m_depthImageView};
 
         VkFramebufferCreateInfo framebufferInfo{};
         framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
@@ -1200,7 +1200,7 @@ void HelloTriangleApplication::recreateSwapChain() {
 }
 
 void HelloTriangleApplication::cleanupSwapChain() {
-    vkDestroyImageView(*m_device, m_depthImageView, nullptr);
+    m_depthImageView = nullptr;
     vkDestroyImage(*m_device, m_depthImage, nullptr);
     vkFreeMemory(*m_device, m_depthImageMemory, nullptr);
 
@@ -1208,9 +1208,7 @@ void HelloTriangleApplication::cleanupSwapChain() {
         vkDestroyFramebuffer(*m_device, framebuffer, nullptr);
     }
 
-    for (auto imageView : m_swapChainImageViews) {
-        vkDestroyImageView(*m_device, imageView, nullptr);
-    }
+    m_swapChainImageViews.clear();
 }
 
 void HelloTriangleApplication::framebufferResizeCallback(GLFWwindow* window, [[maybe_unused]] int width,
@@ -1365,7 +1363,7 @@ void HelloTriangleApplication::createDescriptorSets() {
 
         VkDescriptorImageInfo imageInfo{};
         imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        imageInfo.imageView = m_textureImageView;
+        imageInfo.imageView = *m_textureImageView;
         imageInfo.sampler = m_textureSampler;
 
         std::array<VkWriteDescriptorSet, 2> descriptorWrites{};
@@ -1587,28 +1585,25 @@ void HelloTriangleApplication::transitionImageLayout(VkImage image, VkFormat for
 
 void HelloTriangleApplication::createTextureImageView() {
     m_textureImageView =
-        createImageView(m_textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT, m_mipLevels);
+        createImageView(m_textureImage, vk::Format::eR8G8B8A8Srgb, vk::ImageAspectFlagBits::eColor, m_mipLevels);
 }
 
-VkImageView HelloTriangleApplication::createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspectFlags,
-                                                      uint32_t mipLevels) {
-    VkImageViewCreateInfo viewInfo{};
-    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    viewInfo.image = image;
-    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    viewInfo.format = format;
-    viewInfo.subresourceRange.aspectMask = aspectFlags;
-    viewInfo.subresourceRange.baseMipLevel = 0;
-    viewInfo.subresourceRange.levelCount = mipLevels;
-    viewInfo.subresourceRange.baseArrayLayer = 0;
-    viewInfo.subresourceRange.layerCount = 1;
-
-    VkImageView imageView;
-    if (vkCreateImageView(*m_device, &viewInfo, nullptr, &imageView) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create texture image view!");
-    }
-
-    return imageView;
+vk::raii::ImageView HelloTriangleApplication::createImageView(vk::Image image, vk::Format format,
+                                                              vk::ImageAspectFlags aspectFlags, uint32_t mipLevels) {
+    vk::ImageViewCreateInfo viewInfo{
+        .image = image,
+        .viewType = vk::ImageViewType::e2D,
+        .format = format,
+        .subresourceRange =
+            {
+                .aspectMask = aspectFlags,
+                .baseMipLevel = 0,
+                .levelCount = mipLevels,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+    };
+    return m_device.createImageView(viewInfo);
 }
 
 void HelloTriangleApplication::createTextureSampler() {
@@ -1647,7 +1642,8 @@ void HelloTriangleApplication::createDepthResources() {
     createImage(m_swapChainExtent.width, m_swapChainExtent.height, 1, depthFormat, VK_IMAGE_TILING_OPTIMAL,
                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_depthImage,
                 m_depthImageMemory);
-    m_depthImageView = createImageView(m_depthImage, depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT, 1);
+    m_depthImageView =
+        createImageView(m_depthImage, static_cast<vk::Format>(depthFormat), vk::ImageAspectFlagBits::eDepth, 1);
 
     transitionImageLayout(m_depthImage, depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,
                           VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1);

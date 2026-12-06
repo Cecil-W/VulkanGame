@@ -991,11 +991,9 @@ void HelloTriangleApplication::createRenderPass() {
 }
 
 void HelloTriangleApplication::createFrameBuffers() {
-    size_t swapChainImageCount = m_swapChainImages.size();
-    m_swapChainFramebuffers.resize(swapChainImageCount);
-
-    for (size_t i = 0; i < swapChainImageCount; i++) {
-        std::array<VkImageView, 2> attachments = {*m_swapChainImageViews[i], *m_depthImageView};
+    m_swapChainFramebuffers.clear();
+    for (auto const& imageView : m_swapChainImageViews) {
+        std::array<VkImageView, 2> attachments = {*imageView, *m_depthImageView};
 
         VkFramebufferCreateInfo framebufferInfo{};
         framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
@@ -1006,9 +1004,8 @@ void HelloTriangleApplication::createFrameBuffers() {
         framebufferInfo.height = m_swapChainExtent.height;
         framebufferInfo.layers = 1;
 
-        if (vkCreateFramebuffer(*m_device, &framebufferInfo, nullptr, &m_swapChainFramebuffers[i]) != VK_SUCCESS) {
-            throw std::runtime_error("failed to create framebuffer!");
-        }
+        m_swapChainFramebuffers.push_back(
+            m_device.createFramebuffer(reinterpret_cast<const vk::FramebufferCreateInfo&>(framebufferInfo)));
     }
 }
 
@@ -1054,7 +1051,7 @@ void HelloTriangleApplication::recordCommandBuffer(VkCommandBuffer commandBuffer
     VkRenderPassBeginInfo renderPassInfo{};
     renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     renderPassInfo.renderPass = *m_renderPass;
-    renderPassInfo.framebuffer = m_swapChainFramebuffers[imageIndex];
+    renderPassInfo.framebuffer = *m_swapChainFramebuffers[imageIndex];
     renderPassInfo.renderArea.offset = {0, 0};
     renderPassInfo.renderArea.extent = m_swapChainExtent;
     renderPassInfo.clearValueCount = static_cast<uint32_t>(clearValues.size());
@@ -1186,7 +1183,7 @@ void HelloTriangleApplication::recreateSwapChain() {
         glfwWaitEvents();
     }
 
-    vkDeviceWaitIdle(*m_device);
+    m_device.waitIdle();
 
     cleanupSwapChain();
 
@@ -1200,10 +1197,9 @@ void HelloTriangleApplication::cleanupSwapChain() {
     m_depthImageView = nullptr;
     vkDestroyImage(*m_device, m_depthImage, nullptr);
     vkFreeMemory(*m_device, m_depthImageMemory, nullptr);
+    m_depthImageView = nullptr;
 
-    for (auto framebuffer : m_swapChainFramebuffers) {
-        vkDestroyFramebuffer(*m_device, framebuffer, nullptr);
-    }
+    m_swapChainFramebuffers.clear();
 
     m_swapChainImageViews.clear();
 }

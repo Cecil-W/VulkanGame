@@ -168,7 +168,7 @@ export class HelloTriangleApplication {
     vk::Format m_swapChainImageFormat;
     vk::Extent2D m_swapChainExtent;
     std::vector<vk::raii::ImageView> m_swapChainImageViews;
-    std::vector<VkFramebuffer> m_swapChainFramebuffers; // TODO convert to vk::
+    vk::raii::RenderPass m_renderPass = nullptr;
 
     // existing members
     GLFWwindow* m_window;
@@ -179,7 +179,7 @@ export class HelloTriangleApplication {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> vertexIndices;
 
-    VkRenderPass m_renderPass;
+    std::vector<VkFramebuffer> m_swapChainFramebuffers; // TODO convert to vk::
     VkDescriptorSetLayout m_descriptorSetLayout;
     std::vector<VkDescriptorSet> m_descriptorSets;
     VkDescriptorPool m_descriptorPool;
@@ -522,7 +522,6 @@ void HelloTriangleApplication::cleanup() {
 
     vkDestroyPipeline(*m_device, m_graphicsPipeline, nullptr);
     vkDestroyPipelineLayout(*m_device, m_pipelineLayout, nullptr);
-    vkDestroyRenderPass(*m_device, m_renderPass, nullptr);
 
     vkDestroyBuffer(*m_device, m_indexBuffer, nullptr);
     vkFreeMemory(*m_device, m_indexBufferMemory, nullptr);
@@ -904,7 +903,7 @@ void HelloTriangleApplication::createGraphicsPipeline() {
     pipelineInfo.pColorBlendState = &colorBlending;
     pipelineInfo.pDynamicState = &dynamicState;
     pipelineInfo.layout = m_pipelineLayout;
-    pipelineInfo.renderPass = m_renderPass;
+    pipelineInfo.renderPass = *m_renderPass;
     pipelineInfo.subpass = 0;
 
     if (vkCreateGraphicsPipelines(*m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_graphicsPipeline) !=
@@ -988,9 +987,7 @@ void HelloTriangleApplication::createRenderPass() {
     renderPassInfo.dependencyCount = 1;
     renderPassInfo.pDependencies = &subpassDependency;
 
-    if (vkCreateRenderPass(*m_device, &renderPassInfo, nullptr, &m_renderPass) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create render pass!");
-    }
+    m_renderPass = m_device.createRenderPass(reinterpret_cast<const vk::RenderPassCreateInfo&>(renderPassInfo));
 }
 
 void HelloTriangleApplication::createFrameBuffers() {
@@ -1002,7 +999,7 @@ void HelloTriangleApplication::createFrameBuffers() {
 
         VkFramebufferCreateInfo framebufferInfo{};
         framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-        framebufferInfo.renderPass = m_renderPass;
+        framebufferInfo.renderPass = *m_renderPass;
         framebufferInfo.attachmentCount = static_cast<uint32_t>(attachments.size());
         framebufferInfo.pAttachments = attachments.data();
         framebufferInfo.width = m_swapChainExtent.width;
@@ -1056,7 +1053,7 @@ void HelloTriangleApplication::recordCommandBuffer(VkCommandBuffer commandBuffer
 
     VkRenderPassBeginInfo renderPassInfo{};
     renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    renderPassInfo.renderPass = m_renderPass;
+    renderPassInfo.renderPass = *m_renderPass;
     renderPassInfo.framebuffer = m_swapChainFramebuffers[imageIndex];
     renderPassInfo.renderArea.offset = {0, 0};
     renderPassInfo.renderArea.extent = m_swapChainExtent;
@@ -1720,7 +1717,7 @@ void HelloTriangleApplication::initGUI() {
         .ImageCount = MAX_FRAMES_IN_FLIGHT,
         .PipelineInfoMain =
             {
-                .RenderPass = m_renderPass,
+                .RenderPass = *m_renderPass,
                 //.MSAASamples = , // adapted this when i implement MSAA
             },
         .CheckVkResultFn = check_vk_result,

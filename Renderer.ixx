@@ -173,7 +173,7 @@ export class HelloTriangleApplication {
     vk::raii::DescriptorSetLayout m_descriptorSetLayout = nullptr;
     vk::raii::PipelineLayout m_pipelineLayout = nullptr;
     vk::raii::Pipeline m_graphicsPipeline = nullptr;
-vk::raii::CommandPool m_commandPool = nullptr;
+    vk::raii::CommandPool m_commandPool = nullptr;
 
     // existing members
     GLFWwindow* m_window;
@@ -187,11 +187,11 @@ vk::raii::CommandPool m_commandPool = nullptr;
     VkDescriptorPool m_descriptorPool = nullptr;
     std::vector<VkDescriptorSet> m_descriptorSets;
 
-        std::vector<VkCommandBuffer> m_commandBuffers;
+    std::vector<VkCommandBuffer> m_commandBuffers;
 
-    std::vector<VkSemaphore> m_imageAvailableSemaphores;
-    std::vector<VkSemaphore> m_renderFinishedSemaphores;
-    std::vector<VkFence> m_inFlightFences;
+    std::vector<vk::raii::Semaphore> m_imageAvailableSemaphores;
+    std::vector<vk::raii::Semaphore> m_renderFinishedSemaphores;
+    std::vector<vk::raii::Fence> m_inFlightFences;
     uint32_t m_currentFrame = 0;
 
     VkBuffer m_vertexBuffer;
@@ -524,12 +524,6 @@ void HelloTriangleApplication::cleanup() {
 
     vkDestroyBuffer(*m_device, m_vertexBuffer, nullptr);
     vkFreeMemory(*m_device, m_vertexBufferMemory, nullptr);
-
-    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        vkDestroySemaphore(*m_device, m_imageAvailableSemaphores[i], nullptr);
-        vkDestroySemaphore(*m_device, m_renderFinishedSemaphores[i], nullptr);
-        vkDestroyFence(*m_device, m_inFlightFences[i], nullptr);
-    }
 
     glfwDestroyWindow(m_window);
     glfwTerminate();
@@ -1002,11 +996,11 @@ void HelloTriangleApplication::createCommandPool() {
 
     vk::CommandPoolCreateInfo poolInfo{
         .flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
-.queueFamilyIndex = queueFamilyIndices.graphicsFamily.value(),
+        .queueFamilyIndex = queueFamilyIndices.graphicsFamily.value(),
     };
 
     m_commandPool = m_device.createCommandPool(poolInfo);
-    }
+}
 
 void HelloTriangleApplication::createCommandBuffers() {
     m_commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
@@ -1083,11 +1077,12 @@ void HelloTriangleApplication::recordCommandBuffer(VkCommandBuffer commandBuffer
 }
 
 void HelloTriangleApplication::drawFrame() {
-    vkWaitForFences(*m_device, 1, &m_inFlightFences[m_currentFrame], VK_TRUE, std::numeric_limits<uint64_t>::max());
+    std::ignore =
+        m_device.waitForFences(*m_inFlightFences[m_currentFrame], vk::True, std::numeric_limits<uint64_t>::max());
 
     uint32_t imageIndex;
     VkResult result = vkAcquireNextImageKHR(*m_device, *m_swapChain, std::numeric_limits<uint64_t>::max(),
-                                            m_imageAvailableSemaphores[m_currentFrame], VK_NULL_HANDLE, &imageIndex);
+                                            *m_imageAvailableSemaphores[m_currentFrame], VK_NULL_HANDLE, &imageIndex);
 
     if (result == VK_ERROR_OUT_OF_DATE_KHR) {
         recreateSwapChain();
@@ -1096,7 +1091,7 @@ void HelloTriangleApplication::drawFrame() {
         throw std::runtime_error("failed to acquire swap chain image!");
     }
 
-    vkResetFences(*m_device, 1, &m_inFlightFences[m_currentFrame]);
+    m_device.resetFences(*m_inFlightFences[m_currentFrame]);
 
     vkResetCommandBuffer(m_commandBuffers[m_currentFrame], 0);
     recordCommandBuffer(m_commandBuffers[m_currentFrame], imageIndex);
@@ -1105,25 +1100,25 @@ void HelloTriangleApplication::drawFrame() {
 
     VkSubmitInfo submitInfo{};
     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    VkSemaphore waitSemaphores[] = {m_imageAvailableSemaphores[m_currentFrame]};
+    VkSemaphore waitSemaphores = *m_imageAvailableSemaphores[m_currentFrame];
     VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
     submitInfo.waitSemaphoreCount = 1;
-    submitInfo.pWaitSemaphores = waitSemaphores;
+    submitInfo.pWaitSemaphores = &waitSemaphores;
     submitInfo.pWaitDstStageMask = waitStages;
     submitInfo.commandBufferCount = 1;
     submitInfo.pCommandBuffers = &m_commandBuffers[m_currentFrame];
-    VkSemaphore signalSemaphores[] = {m_renderFinishedSemaphores[m_currentFrame]};
+    VkSemaphore submitSemaphore = *m_renderFinishedSemaphores[imageIndex];
     submitInfo.signalSemaphoreCount = 1;
-    submitInfo.pSignalSemaphores = signalSemaphores;
+    submitInfo.pSignalSemaphores = &submitSemaphore;
 
-    if (vkQueueSubmit(*m_graphicsQueue, 1, &submitInfo, m_inFlightFences[m_currentFrame]) != VK_SUCCESS) {
+    if (vkQueueSubmit(*m_graphicsQueue, 1, &submitInfo, *m_inFlightFences[m_currentFrame]) != VK_SUCCESS) {
         throw std::runtime_error("failed to submit draw command buffer!");
     }
 
     VkPresentInfoKHR presentInfo{};
     presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     presentInfo.waitSemaphoreCount = 1;
-    presentInfo.pWaitSemaphores = signalSemaphores;
+    presentInfo.pWaitSemaphores = &submitSemaphore;
     VkSwapchainKHR swapChains[] = {*m_swapChain};
     presentInfo.swapchainCount = 1;
     presentInfo.pSwapchains = swapChains;
@@ -1142,22 +1137,21 @@ void HelloTriangleApplication::drawFrame() {
 }
 
 void HelloTriangleApplication::createSyncObjects() {
-    m_imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-    m_renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-    m_inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
+    m_imageAvailableSemaphores.reserve(MAX_FRAMES_IN_FLIGHT);
+    m_inFlightFences.reserve(MAX_FRAMES_IN_FLIGHT);
 
-    VkSemaphoreCreateInfo semaphoreInfo{};
-    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    vk::SemaphoreCreateInfo semaphoreInfo{};
 
-    VkFenceCreateInfo fenceInfo{};
-    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    vk::FenceCreateInfo fenceInfo{.flags = vk::FenceCreateFlagBits::eSignaled};
     for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        if (vkCreateSemaphore(*m_device, &semaphoreInfo, nullptr, &m_imageAvailableSemaphores[i]) != VK_SUCCESS ||
-            vkCreateSemaphore(*m_device, &semaphoreInfo, nullptr, &m_renderFinishedSemaphores[i]) != VK_SUCCESS ||
-            vkCreateFence(*m_device, &fenceInfo, nullptr, &m_inFlightFences[i]) != VK_SUCCESS) {
-            throw std::runtime_error("failed to create semaphores!");
-        }
+        m_imageAvailableSemaphores.emplace_back(m_device, vk::SemaphoreCreateInfo{});
+        m_inFlightFences.emplace_back(m_device, fenceInfo);
+    }
+
+    auto const imageCount = m_swapChainImages.size();
+    m_renderFinishedSemaphores.reserve(imageCount);
+    for (size_t i = 0; i < imageCount; i++) {
+        m_renderFinishedSemaphores.emplace_back(m_device, vk::SemaphoreCreateInfo{});
     }
 }
 

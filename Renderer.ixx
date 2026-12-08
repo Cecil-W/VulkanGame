@@ -173,6 +173,7 @@ export class HelloTriangleApplication {
     vk::raii::DescriptorSetLayout m_descriptorSetLayout = nullptr;
     vk::raii::PipelineLayout m_pipelineLayout = nullptr;
     vk::raii::Pipeline m_graphicsPipeline = nullptr;
+vk::raii::CommandPool m_commandPool = nullptr;
 
     // existing members
     GLFWwindow* m_window;
@@ -186,8 +187,7 @@ export class HelloTriangleApplication {
     VkDescriptorPool m_descriptorPool = nullptr;
     std::vector<VkDescriptorSet> m_descriptorSets;
 
-    VkCommandPool m_commandPool;
-    std::vector<VkCommandBuffer> m_commandBuffers;
+        std::vector<VkCommandBuffer> m_commandBuffers;
 
     std::vector<VkSemaphore> m_imageAvailableSemaphores;
     std::vector<VkSemaphore> m_renderFinishedSemaphores;
@@ -530,8 +530,6 @@ void HelloTriangleApplication::cleanup() {
         vkDestroySemaphore(*m_device, m_renderFinishedSemaphores[i], nullptr);
         vkDestroyFence(*m_device, m_inFlightFences[i], nullptr);
     }
-
-    vkDestroyCommandPool(*m_device, m_commandPool, nullptr);
 
     glfwDestroyWindow(m_window);
     glfwTerminate();
@@ -1002,22 +1000,20 @@ void HelloTriangleApplication::createFrameBuffers() {
 void HelloTriangleApplication::createCommandPool() {
     QueueFamilyIndices queueFamilyIndices = findQueueFamilies(m_physicalDevice);
 
-    VkCommandPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    poolInfo.queueFamilyIndex = queueFamilyIndices.graphicsFamily.value();
+    vk::CommandPoolCreateInfo poolInfo{
+        .flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
+.queueFamilyIndex = queueFamilyIndices.graphicsFamily.value(),
+    };
 
-    if (vkCreateCommandPool(*m_device, &poolInfo, nullptr, &m_commandPool) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create Command Pool!");
+    m_commandPool = m_device.createCommandPool(poolInfo);
     }
-}
 
 void HelloTriangleApplication::createCommandBuffers() {
     m_commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
 
     VkCommandBufferAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocInfo.commandPool = m_commandPool;
+    allocInfo.commandPool = *m_commandPool;
     allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     allocInfo.commandBufferCount = (uint32_t)m_commandBuffers.size();
 
@@ -1417,7 +1413,7 @@ VkCommandBuffer HelloTriangleApplication::beginSingleTimeCommands() {
     VkCommandBufferAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandPool = m_commandPool;
+    allocInfo.commandPool = *m_commandPool;
     allocInfo.commandBufferCount = 1;
 
     VkCommandBuffer commandBuffer;
@@ -1443,7 +1439,7 @@ void HelloTriangleApplication::endSingleTimeCommands(VkCommandBuffer commandBuff
     vkQueueSubmit(*m_graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
     vkQueueWaitIdle(*m_graphicsQueue);
 
-    vkFreeCommandBuffers(*m_device, m_commandPool, 1, &commandBuffer);
+    vkFreeCommandBuffers(*m_device, *m_commandPool, 1, &commandBuffer);
 }
 
 vk::raii::ShaderModule HelloTriangleApplication::createShaderModule(std::span<const uint32_t> code) {

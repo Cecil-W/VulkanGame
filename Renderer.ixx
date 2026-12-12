@@ -275,7 +275,7 @@ export class HelloTriangleApplication {
 
     void createCommandBuffers();
 
-    void recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIndex);
+    void recordCommandBuffer(vk::raii::CommandBuffer const& cmd, uint32_t imageIndex);
 
     void drawFrame();
 
@@ -991,71 +991,59 @@ void HelloTriangleApplication::createCommandPool() {
 
 void HelloTriangleApplication::createCommandBuffers() {
     m_commandBuffers.reserve(MAX_FRAMES_IN_FLIGHT);
-vk::CommandBufferAllocateInfo allocInfo{
+    vk::CommandBufferAllocateInfo allocInfo{
         .commandPool = *m_commandPool,
-.level = vk::CommandBufferLevel::ePrimary,
-.commandBufferCount = (uint32_t)m_commandBuffers.size(),
+        .level = vk::CommandBufferLevel::ePrimary,
+        .commandBufferCount = (uint32_t)m_commandBuffers.size(),
     };
     m_commandBuffers = m_device.allocateCommandBuffers(allocInfo);
 }
 
-void HelloTriangleApplication::recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIndex) {
-    VkCommandBufferBeginInfo beginInfo{};
-    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+void HelloTriangleApplication::recordCommandBuffer(vk::raii::CommandBuffer const& cmd, uint32_t imageIndex) {
+    cmd.begin({});
 
-    if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
-        throw std::runtime_error("failed to begin recording command buffer!");
-    }
+    std::array<vk::ClearValue, 2> clearValues{
+        vk::ClearColorValue{0.0f, 0.0f, 0.0f, 1.0f},
+        vk::ClearDepthStencilValue{1.0f, 0},
+    }; // Note: Order must be the same as the attachments
 
-    std::array<VkClearValue, 2> clearValues{}; // Note: Order must be the same as the attachments
-    clearValues[0].color = {0.0f, 0.0f, 0.0f, 1.0f};
-    clearValues[1].depthStencil = {1.0f, 0};
+    vk::RenderPassBeginInfo renderPassInfo{
+        .renderPass = *m_renderPass,
+        .framebuffer = *m_swapChainFramebuffers[imageIndex],
+        .renderArea = {.offset = {0, 0}, .extent = m_swapChainExtent},
+        .clearValueCount = static_cast<uint32_t>(clearValues.size()),
+        .pClearValues = clearValues.data(),
+    };
 
-    VkRenderPassBeginInfo renderPassInfo{};
-    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    renderPassInfo.renderPass = *m_renderPass;
-    renderPassInfo.framebuffer = *m_swapChainFramebuffers[imageIndex];
-    renderPassInfo.renderArea.offset = {0, 0};
-    renderPassInfo.renderArea.extent = m_swapChainExtent;
-    renderPassInfo.clearValueCount = static_cast<uint32_t>(clearValues.size());
-    renderPassInfo.pClearValues = clearValues.data();
+    cmd.beginRenderPass(renderPassInfo, vk::SubpassContents::eInline);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, m_graphicsPipeline);
 
-    vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+    vk::Viewport viewport{
+        .x = viewport_x,
+        .y = viewport_y,
+        .width = static_cast<float>(m_swapChainExtent.width),
+        .height = static_cast<float>(m_swapChainExtent.height),
+        .minDepth = 0.0f,
+        .maxDepth = 1.0f,
+    };
+    cmd.setViewport(0, viewport);
 
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, *m_graphicsPipeline);
-
-    VkViewport viewport{};
-    viewport.x = viewport_x;
-    viewport.y = viewport_y;
-    viewport.width = static_cast<float>(m_swapChainExtent.width);
-    viewport.height = static_cast<float>(m_swapChainExtent.height);
-    viewport.minDepth = 0.0f;
-    viewport.maxDepth = 1.0f;
-    vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
-
-    VkRect2D scissor{};
-    scissor.offset = {0, 0};
-    scissor.extent = m_swapChainExtent;
-    vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
-
-    VkDeviceSize offsets[] = {0};
-    vkCmdBindVertexBuffers(commandBuffer, 0, 1, reinterpret_cast<const VkBuffer*>(&*(m_vertexBuffer.buffer)), offsets);
-
-    vkCmdBindIndexBuffer(commandBuffer, *m_indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
-
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, *m_pipelineLayout, 0, 1,
-                            reinterpret_cast<VkDescriptorSet const*>(&*m_descriptorSets[m_currentFrame]), 0, nullptr);
-
-    vkCmdDrawIndexed(commandBuffer, static_cast<uint32_t>(vertexIndices.size()), 1, 0, 0, 0);
+    vk::Rect2D scissor{
+        .offset = {.x = 0, .y = 0},
+        .extent = m_swapChainExtent,
+    };
+    cmd.setScissor(0, scissor);
+    cmd.bindVertexBuffers(0, *m_vertexBuffer.buffer, {});
+    cmd.bindIndexBuffer(m_indexBuffer.buffer, 0, vk::IndexType::eUint32);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, m_pipelineLayout, 0, *m_descriptorSets[m_currentFrame],
+                           {});
+    cmd.drawIndexed(vertexIndices.size(), 1, 0, 0, 0);
 
     // Record DrawData into commandbuffer after we called drawIndexed
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), commandBuffer);
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), *cmd);
 
-    vkCmdEndRenderPass(commandBuffer);
-
-    if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
-        throw std::runtime_error("failed to record command buffer!");
-    }
+    cmd.endRenderPass();
+    cmd.end();
 }
 
 void HelloTriangleApplication::drawFrame() {
@@ -1076,7 +1064,7 @@ void HelloTriangleApplication::drawFrame() {
     m_device.resetFences(*m_inFlightFences[m_currentFrame]);
 
     vkResetCommandBuffer(*m_commandBuffers[m_currentFrame], 0);
-    recordCommandBuffer(*m_commandBuffers[m_currentFrame], imageIndex);
+    recordCommandBuffer(m_commandBuffers[m_currentFrame], imageIndex);
 
     updateUniformBuffer(m_currentFrame);
 

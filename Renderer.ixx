@@ -151,6 +151,16 @@ export class HelloTriangleApplication {
     HelloTriangleApplication();
 
   private:
+    struct AllocatedImage {
+        vk::raii::DeviceMemory memory = nullptr;
+        vk::raii::Image image = nullptr;
+    };
+
+    struct AllocatedBuffer {
+        vk::raii::DeviceMemory memory = nullptr;
+        vk::raii::Buffer buffer = nullptr;
+    };
+
     // WIP raii refactor
     vk::raii::Context m_context = {};
     vk::raii::Instance m_instance = nullptr;
@@ -194,25 +204,20 @@ export class HelloTriangleApplication {
     std::vector<vk::raii::Fence> m_inFlightFences;
     uint32_t m_currentFrame = 0;
 
-    VkBuffer m_vertexBuffer;
-    VkDeviceMemory m_vertexBufferMemory;
+    AllocatedBuffer m_vertexBuffer{};
 
-    VkBuffer m_indexBuffer;
-    VkDeviceMemory m_indexBufferMemory;
+    AllocatedBuffer m_indexBuffer{};
 
     uint32_t m_mipLevels;
-    VkImage m_textureImage;
-    VkDeviceMemory m_textureImageMemory;
+    AllocatedImage m_textureImage{};
     vk::raii::ImageView m_textureImageView = nullptr;
 
-    VkImage m_depthImage;
-    VkDeviceMemory m_depthImageMemory;
+    AllocatedImage m_depthImage{};
     vk::raii::ImageView m_depthImageView = nullptr;
 
     VkSampler m_textureSampler;
 
-    std::vector<VkBuffer> m_uniformBuffers;
-    std::vector<VkDeviceMemory> m_uniformBuffersMemory;
+    std::vector<AllocatedBuffer> m_uniformBuffers;
     std::vector<void*> m_uniformBuffersMapped;
 
     bool m_framebufferResized = false;
@@ -282,18 +287,18 @@ export class HelloTriangleApplication {
 
     static void framebufferResizeCallback(GLFWwindow* window, int width, int height);
 
-    uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
+    uint32_t findMemoryType(uint32_t typeFilter, vk::MemoryPropertyFlags properties);
 
-    void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkBuffer& buffer,
-                      VkDeviceMemory& bufferMemory);
+    [[nodiscard]] AllocatedBuffer createBuffer(vk::DeviceSize size, vk::BufferUsageFlags usage,
+                                               vk::MemoryPropertyFlags properties);
 
-    void copyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size);
+    void copyBuffer(vk::Buffer srcBuffer, vk::Buffer dstBuffer, vk::DeviceSize size);
 
-    void createImage(uint32_t width, uint32_t height, uint32_t mipLevels, VkFormat format, VkImageTiling tiling,
-                     VkImageUsageFlags usage, VkMemoryPropertyFlags memProperties, VkImage& image,
-                     VkDeviceMemory& imageMemory);
+    [[nodiscard]] AllocatedImage createImage(uint32_t width, uint32_t height, uint32_t mipLevels, vk::Format format,
+                                             vk::ImageTiling tiling, vk::ImageUsageFlags usage,
+                                             vk::MemoryPropertyFlags memProperties);
 
-    void copyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height);
+    void copyBufferToImage(vk::Buffer buffer, vk::Image image, uint32_t width, uint32_t height);
 
     void createVertexBuffer();
 
@@ -315,11 +320,11 @@ export class HelloTriangleApplication {
      * for more performance i could create a command buffer that is shared,
      * records commands and asynchronous sends them
      */
-    VkCommandBuffer beginSingleTimeCommands();
+    [[nodiscard]] vk::raii::CommandBuffer beginSingleTimeCommands();
 
-    void endSingleTimeCommands(VkCommandBuffer commandBuffer);
+    void endSingleTimeCommands(vk::raii::CommandBuffer const& commandBuffer);
 
-    void transitionImageLayout(VkImage image, VkFormat format, VkImageLayout oldLayout, VkImageLayout newLayout,
+    void transitionImageLayout(vk::Image image, vk::Format format, vk::ImageLayout oldLayout, vk::ImageLayout newLayout,
                                uint32_t mipLevels);
 
     void createTextureImageView();
@@ -329,12 +334,12 @@ export class HelloTriangleApplication {
 
     void createTextureSampler();
 
-    VkFormat findDepthFormat();
+    vk::Format findDepthFormat();
 
     void createDepthResources();
 
-    VkFormat findSupportedFormat(const std::vector<VkFormat>& candidates, VkImageTiling tiling,
-                                 VkFormatFeatureFlags features) const;
+    vk::Format findSupportedFormat(vk::ArrayProxy<const vk::Format> candidates, vk::ImageTiling tiling,
+                                   vk::FormatFeatureFlags features) const;
 
     void loadModel();
 
@@ -342,7 +347,8 @@ export class HelloTriangleApplication {
 
     static void key_handler(GLFWwindow* window, int key, int scancode, int action, int mods);
 
-    void generateMipmaps(VkImage image, VkFormat imageFormat, int32_t texWidth, int32_t texHeight, uint32_t mipLevels);
+    void generateMipmaps(vk::Image image, vk::Format imageFormat, int32_t texWidth, int32_t texHeight,
+                         uint32_t mipLevels);
 };
 
 void HelloTriangleApplication::run() {
@@ -508,22 +514,7 @@ void HelloTriangleApplication::cleanup() {
 
     vkDestroySampler(*m_device, m_textureSampler, nullptr);
 
-    m_textureImageView = nullptr;
-    vkDestroyImage(*m_device, m_textureImage, nullptr);
-    vkFreeMemory(*m_device, m_textureImageMemory, nullptr);
-
-    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        vkDestroyBuffer(*m_device, m_uniformBuffers[i], nullptr);
-        vkFreeMemory(*m_device, m_uniformBuffersMemory[i], nullptr);
-    }
-
     vkDestroyDescriptorPool(*m_device, m_descriptorPool, nullptr);
-
-    vkDestroyBuffer(*m_device, m_indexBuffer, nullptr);
-    vkFreeMemory(*m_device, m_indexBufferMemory, nullptr);
-
-    vkDestroyBuffer(*m_device, m_vertexBuffer, nullptr);
-    vkFreeMemory(*m_device, m_vertexBufferMemory, nullptr);
 
     glfwDestroyWindow(m_window);
     glfwTerminate();
@@ -929,7 +920,7 @@ void HelloTriangleApplication::createRenderPass() {
     colorAttachmentRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
     VkAttachmentDescription depthAttachment{};
-    depthAttachment.format = findDepthFormat();
+    depthAttachment.format = static_cast<VkFormat>(findDepthFormat());
     depthAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
     depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -1055,11 +1046,10 @@ void HelloTriangleApplication::recordCommandBuffer(VkCommandBuffer commandBuffer
     scissor.extent = m_swapChainExtent;
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
 
-    VkBuffer vertexBuffers[] = {m_vertexBuffer};
     VkDeviceSize offsets[] = {0};
-    vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
+    vkCmdBindVertexBuffers(commandBuffer, 0, 1, reinterpret_cast<const VkBuffer*>(&*(m_vertexBuffer.buffer)), offsets);
 
-    vkCmdBindIndexBuffer(commandBuffer, m_indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdBindIndexBuffer(commandBuffer, *m_indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
 
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, *m_pipelineLayout, 0, 1,
                             &m_descriptorSets[m_currentFrame], 0, nullptr);
@@ -1175,9 +1165,7 @@ void HelloTriangleApplication::recreateSwapChain() {
 
 void HelloTriangleApplication::cleanupSwapChain() {
     m_depthImageView = nullptr;
-    vkDestroyImage(*m_device, m_depthImage, nullptr);
-    vkFreeMemory(*m_device, m_depthImageMemory, nullptr);
-    m_depthImageView = nullptr;
+    m_depthImage = {};
 
     m_swapChainFramebuffers.clear();
 
@@ -1193,48 +1181,35 @@ void HelloTriangleApplication::framebufferResizeCallback(GLFWwindow* window, [[m
 void HelloTriangleApplication::createVertexBuffer() {
     VkDeviceSize bufferSize = sizeof(vertices[0]) * vertices.size();
 
-    VkBuffer stagingBuffer;
-    VkDeviceMemory stagingBufferMemory;
+    auto buffer = createBuffer(bufferSize, vk::BufferUsageFlagBits::eTransferSrc,
+                               vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
 
-    createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stagingBuffer,
-                 stagingBufferMemory);
+    auto* data = static_cast<Vertex*>(buffer.memory.mapMemory(0, bufferSize));
+    std::ranges::copy(vertices, data);
+    buffer.memory.unmapMemory();
 
-    void* data;
-    vkMapMemory(*m_device, stagingBufferMemory, 0, bufferSize, 0, &data);
-    memcpy(data, vertices.data(), (size_t)bufferSize);
-    vkUnmapMemory(*m_device, stagingBufferMemory);
+    m_vertexBuffer =
+        createBuffer(bufferSize, vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eVertexBuffer,
+                     vk::MemoryPropertyFlagBits::eDeviceLocal);
 
-    createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_vertexBuffer, m_vertexBufferMemory);
-
-    copyBuffer(stagingBuffer, m_vertexBuffer, bufferSize);
-
-    vkDestroyBuffer(*m_device, stagingBuffer, nullptr);
-    vkFreeMemory(*m_device, stagingBufferMemory, nullptr);
+    copyBuffer(buffer.buffer, m_vertexBuffer.buffer, bufferSize);
 }
 
 void HelloTriangleApplication::createIndexBuffer() {
     VkDeviceSize bufferSize = sizeof(vertexIndices[0]) * vertexIndices.size();
 
-    VkBuffer stagingBuffer;
-    VkDeviceMemory stagingBufferMemory;
-    createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stagingBuffer,
-                 stagingBufferMemory);
+    auto buffer = createBuffer(bufferSize, vk::BufferUsageFlagBits::eTransferSrc,
+                               vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
 
-    void* data;
-    vkMapMemory(*m_device, stagingBufferMemory, 0, bufferSize, 0, &data);
-    memcpy(data, vertexIndices.data(), (size_t)bufferSize);
-    vkUnmapMemory(*m_device, stagingBufferMemory);
+    auto* data = static_cast<uint32_t*>(buffer.memory.mapMemory(0, bufferSize));
+    std::ranges::copy(vertexIndices, data);
+    buffer.memory.unmapMemory();
 
-    createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_indexBuffer, m_indexBufferMemory);
+    m_indexBuffer =
+        createBuffer(bufferSize, vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eIndexBuffer,
+                     vk::MemoryPropertyFlagBits::eDeviceLocal);
 
-    copyBuffer(stagingBuffer, m_indexBuffer, bufferSize);
-
-    vkDestroyBuffer(*m_device, stagingBuffer, nullptr);
-    vkFreeMemory(*m_device, stagingBufferMemory, nullptr);
+    copyBuffer(buffer.buffer, m_indexBuffer.buffer, bufferSize);
 }
 
 void HelloTriangleApplication::createDescriptorSetLayout() {
@@ -1266,16 +1241,13 @@ void HelloTriangleApplication::createDescriptorSetLayout() {
 void HelloTriangleApplication::createUniformBuffers() {
     VkDeviceSize bufferSize = sizeof(UniformBufferObject);
 
-    m_uniformBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-    m_uniformBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
     m_uniformBuffersMapped.resize(MAX_FRAMES_IN_FLIGHT);
 
     for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        createBuffer(bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, m_uniformBuffers[i],
-                     m_uniformBuffersMemory[i]);
-
-        vkMapMemory(*m_device, m_uniformBuffersMemory[i], 0, bufferSize, 0, &m_uniformBuffersMapped[i]);
+        m_uniformBuffers.push_back(
+            createBuffer(bufferSize, vk::BufferUsageFlagBits::eUniformBuffer,
+                         vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent));
+        m_uniformBuffersMapped[i] = m_uniformBuffers[i].memory.mapMemory(0, bufferSize);
     }
 }
 
@@ -1329,7 +1301,7 @@ void HelloTriangleApplication::createDescriptorSets() {
 
     for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
         VkDescriptorBufferInfo bufferInfo{};
-        bufferInfo.buffer = m_uniformBuffers[i];
+        bufferInfo.buffer = *m_uniformBuffers[i].buffer;
         bufferInfo.offset = 0;
         bufferInfo.range = sizeof(UniformBufferObject);
 
@@ -1372,68 +1344,54 @@ void HelloTriangleApplication::createTextureImage() {
     }
 
     // creating host visable memory, maping it, and then copying the pixels to it
-    VkBuffer stagingBuffer;
-    VkDeviceMemory stagingBufferMemory;
+    auto buffer = createBuffer(imageSize, vk::BufferUsageFlagBits::eTransferSrc,
+                               vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
 
-    createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stagingBuffer,
-                 stagingBufferMemory);
-
-    void* data;
-    vkMapMemory(*m_device, stagingBufferMemory, 0, imageSize, 0, &data);
+    void* data = buffer.memory.mapMemory(0, imageSize);
     memcpy(data, pixels, static_cast<size_t>(imageSize));
-    vkUnmapMemory(*m_device, stagingBufferMemory);
+    buffer.memory.unmapMemory();
 
     stbi_image_free(pixels);
 
-    createImage(texWidth, texHeight, m_mipLevels, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
-                VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_textureImage, m_textureImageMemory);
+    m_textureImage = createImage(texWidth, texHeight, m_mipLevels, vk::Format::eR8G8B8A8Srgb, vk::ImageTiling::eOptimal,
+                                 vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst |
+                                     vk::ImageUsageFlagBits::eSampled,
+                                 vk::MemoryPropertyFlagBits::eDeviceLocal);
 
-    transitionImageLayout(m_textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, m_mipLevels);
-    copyBufferToImage(stagingBuffer, m_textureImage, static_cast<uint32_t>(texWidth), static_cast<uint32_t>(texHeight));
+    transitionImageLayout(m_textureImage.image, vk::Format::eR8G8B8A8Srgb, vk::ImageLayout::eUndefined,
+                          vk::ImageLayout::eTransferDstOptimal, m_mipLevels);
+    copyBufferToImage(*buffer.buffer, m_textureImage.image, static_cast<uint32_t>(texWidth),
+                      static_cast<uint32_t>(texHeight));
 
     // Transition it to a optimal layout for the fragment shader to read it,
     // during the mipMap generation
 
-    vkDestroyBuffer(*m_device, stagingBuffer, nullptr);
-    vkFreeMemory(*m_device, stagingBufferMemory, nullptr);
-
-    generateMipmaps(m_textureImage, VK_FORMAT_R8G8B8A8_SRGB, texWidth, texHeight, m_mipLevels);
+    generateMipmaps(m_textureImage.image, vk::Format::eR8G8B8A8Srgb, texWidth, texHeight, m_mipLevels);
 }
 
-VkCommandBuffer HelloTriangleApplication::beginSingleTimeCommands() {
-    VkCommandBufferAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandPool = *m_commandPool;
-    allocInfo.commandBufferCount = 1;
+vk::raii::CommandBuffer HelloTriangleApplication::beginSingleTimeCommands() {
+    vk::CommandBufferAllocateInfo allocInfo{
+        .commandPool = *m_commandPool,
+        .level = vk::CommandBufferLevel::ePrimary,
+        .commandBufferCount = 1,
+    };
 
-    VkCommandBuffer commandBuffer;
-    vkAllocateCommandBuffers(*m_device, &allocInfo, &commandBuffer);
-
-    VkCommandBufferBeginInfo beginInfo{};
-    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-
-    vkBeginCommandBuffer(commandBuffer, &beginInfo);
+    auto commandBuffer = std::move(m_device.allocateCommandBuffers(allocInfo)[0]);
+    commandBuffer.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
 
     return commandBuffer;
 }
 
-void HelloTriangleApplication::endSingleTimeCommands(VkCommandBuffer commandBuffer) {
-    vkEndCommandBuffer(commandBuffer);
+void HelloTriangleApplication::endSingleTimeCommands(vk::raii::CommandBuffer const& commandBuffer) {
+    commandBuffer.end();
 
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &commandBuffer;
+    vk::SubmitInfo submitInfo{
+        .commandBufferCount = 1,
+        .pCommandBuffers = &*commandBuffer,
+    };
 
-    vkQueueSubmit(*m_graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
-    vkQueueWaitIdle(*m_graphicsQueue);
-
-    vkFreeCommandBuffers(*m_device, *m_commandPool, 1, &commandBuffer);
+    m_graphicsQueue.submit(submitInfo);
+    m_graphicsQueue.waitIdle();
 }
 
 vk::raii::ShaderModule HelloTriangleApplication::createShaderModule(std::span<const uint32_t> code) {
@@ -1445,12 +1403,12 @@ vk::raii::ShaderModule HelloTriangleApplication::createShaderModule(std::span<co
     return m_device.createShaderModule(createInfo);
 }
 
-uint32_t HelloTriangleApplication::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) {
-    VkPhysicalDeviceMemoryProperties memProperties;
-    vkGetPhysicalDeviceMemoryProperties(*m_physicalDevice, &memProperties);
+uint32_t HelloTriangleApplication::findMemoryType(uint32_t typeFilter, vk::MemoryPropertyFlags properties) {
+    auto memProps = m_physicalDevice.getMemoryProperties2();
 
-    for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
-        if ((typeFilter & (1 << i)) && (memProperties.memoryTypes[i].propertyFlags & properties) == properties) {
+    for (uint32_t i = 0; i < memProps.memoryProperties.memoryTypeCount; i++) {
+        if ((typeFilter & (1 << i)) &&
+            (memProps.memoryProperties.memoryTypes[i].propertyFlags & properties) == properties) {
             return i;
         }
     }
@@ -1458,101 +1416,97 @@ uint32_t HelloTriangleApplication::findMemoryType(uint32_t typeFilter, VkMemoryP
     throw std::runtime_error("failed to find suitable memory type!");
 }
 
-void HelloTriangleApplication::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
-                                            VkMemoryPropertyFlags properties, VkBuffer& buffer,
-                                            VkDeviceMemory& bufferMemory) {
-    VkBufferCreateInfo bufferInfo{};
-    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    bufferInfo.size = size;
-    bufferInfo.usage = usage;
-    bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+HelloTriangleApplication::AllocatedBuffer HelloTriangleApplication::createBuffer(vk::DeviceSize size,
+                                                                                 vk::BufferUsageFlags usage,
+                                                                                 vk::MemoryPropertyFlags properties) {
 
-    if (vkCreateBuffer(*m_device, &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create vertex buffer!");
-    }
+    AllocatedBuffer result{};
+    vk::BufferCreateInfo bufferInfo{
+        .size = size,
+        .usage = usage,
+        .sharingMode = vk::SharingMode::eExclusive,
+    };
+    result.buffer = m_device.createBuffer(bufferInfo);
 
-    VkMemoryRequirements memRequirements;
-    vkGetBufferMemoryRequirements(*m_device, buffer, &memRequirements);
+    vk::MemoryRequirements memRequirements = result.buffer.getMemoryRequirements();
+    vk::MemoryAllocateInfo allocInfo{
+        .allocationSize = memRequirements.size,
+        .memoryTypeIndex = findMemoryType(memRequirements.memoryTypeBits, properties),
+    };
+    result.memory = m_device.allocateMemory(allocInfo);
+    result.buffer.bindMemory(result.memory, 0);
 
-    VkMemoryAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocInfo.allocationSize = memRequirements.size;
-    allocInfo.memoryTypeIndex = findMemoryType(memRequirements.memoryTypeBits, properties);
-
-    if (vkAllocateMemory(*m_device, &allocInfo, nullptr, &bufferMemory) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate buffer memory!");
-    }
-
-    vkBindBufferMemory(*m_device, buffer, bufferMemory, 0);
+    return result;
 }
 
-void HelloTriangleApplication::copyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size) {
-    VkCommandBuffer commandBuffer = beginSingleTimeCommands();
+void HelloTriangleApplication::copyBuffer(vk::Buffer srcBuffer, vk::Buffer dstBuffer, vk::DeviceSize size) {
+    auto cmd = beginSingleTimeCommands();
 
-    VkBufferCopy copyRegion{};
-    copyRegion.srcOffset = 0; // Optional
-    copyRegion.dstOffset = 0; // Optional
-    copyRegion.size = size;
-    vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &copyRegion);
+    vk::BufferCopy copyRegion{
+        .size = size,
+    };
+    cmd.copyBuffer(srcBuffer, dstBuffer, copyRegion);
 
-    endSingleTimeCommands(commandBuffer);
+    endSingleTimeCommands(cmd);
 }
 
-void HelloTriangleApplication::transitionImageLayout(VkImage image, VkFormat format, VkImageLayout oldLayout,
-                                                     VkImageLayout newLayout, uint32_t mipLevels) {
-    VkCommandBuffer commandBuffer = beginSingleTimeCommands();
+void HelloTriangleApplication::transitionImageLayout(vk::Image image, vk::Format format, vk::ImageLayout oldLayout,
+                                                     vk::ImageLayout newLayout, uint32_t mipLevels) {
+    auto commandBuffer = beginSingleTimeCommands();
 
-    VkPipelineStageFlags sourceStage;
-    VkPipelineStageFlags destinationStage;
+    vk::PipelineStageFlags sourceStage;
+    vk::PipelineStageFlags destinationStage;
 
-    VkImageMemoryBarrier barrier{};
-    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    barrier.oldLayout = oldLayout;
-    barrier.newLayout = newLayout;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = image;
-    auto aspectMask = (newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) ? VK_IMAGE_ASPECT_DEPTH_BIT
-                                                                                      : VK_IMAGE_ASPECT_COLOR_BIT;
-    if (hasStencilComponent(format))
-        barrier.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+    vk::ImageMemoryBarrier barrier{
+        .oldLayout = oldLayout,
+        .newLayout = newLayout,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = image,
+    };
+    vk::ImageAspectFlags aspectMask = (newLayout == vk::ImageLayout::eDepthStencilAttachmentOptimal)
+                                          ? vk::ImageAspectFlagBits::eDepth
+                                          : vk::ImageAspectFlagBits::eColor;
+    if (hasStencilComponent(format)) {
+        aspectMask |= vk::ImageAspectFlagBits::eStencil;
+    }
     barrier.subresourceRange.aspectMask = aspectMask;
     barrier.subresourceRange.baseMipLevel = 0;
     barrier.subresourceRange.levelCount = mipLevels;
     barrier.subresourceRange.baseArrayLayer = 0;
     barrier.subresourceRange.layerCount = 1;
 
-    if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED && newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
-        barrier.srcAccessMask = 0;
-        sourceStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    } else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
-               newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    } else if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
-               newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
-        barrier.srcAccessMask = 0;
+    if (oldLayout == vk::ImageLayout::eUndefined && newLayout == vk::ImageLayout::eTransferDstOptimal) {
+        barrier.srcAccessMask = {};
+        sourceStage = vk::PipelineStageFlagBits::eTopOfPipe;
+        barrier.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
+        destinationStage = vk::PipelineStageFlagBits::eTransfer;
+    } else if (oldLayout == vk::ImageLayout::eTransferDstOptimal &&
+               newLayout == vk::ImageLayout::eShaderReadOnlyOptimal) {
+        barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+        sourceStage = vk::PipelineStageFlagBits::eTransfer;
+        barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+        destinationStage = vk::PipelineStageFlagBits::eFragmentShader;
+    } else if (oldLayout == vk::ImageLayout::eUndefined &&
+               newLayout == vk::ImageLayout::eDepthStencilAttachmentOptimal) {
+        barrier.srcAccessMask = {};
         barrier.dstAccessMask =
-            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            vk::AccessFlagBits::eDepthStencilAttachmentRead | vk::AccessFlagBits::eDepthStencilAttachmentWrite;
 
-        sourceStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-        destinationStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+        sourceStage = vk::PipelineStageFlagBits::eTopOfPipe;
+        destinationStage = vk::PipelineStageFlagBits::eEarlyFragmentTests;
     } else {
         throw std::invalid_argument("unsupported layout transition!");
     }
 
-    vkCmdPipelineBarrier(commandBuffer, sourceStage, destinationStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    commandBuffer.pipelineBarrier(sourceStage, destinationStage, {}, nullptr, nullptr, barrier);
 
     endSingleTimeCommands(commandBuffer);
 }
 
 void HelloTriangleApplication::createTextureImageView() {
     m_textureImageView =
-        createImageView(m_textureImage, vk::Format::eR8G8B8A8Srgb, vk::ImageAspectFlagBits::eColor, m_mipLevels);
+        createImageView(m_textureImage.image, vk::Format::eR8G8B8A8Srgb, vk::ImageAspectFlagBits::eColor, m_mipLevels);
 }
 
 vk::raii::ImageView HelloTriangleApplication::createImageView(vk::Image image, vk::Format format,
@@ -1599,31 +1553,30 @@ void HelloTriangleApplication::createTextureSampler() {
     }
 }
 
-VkFormat HelloTriangleApplication::findDepthFormat() {
-    return findSupportedFormat({VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT},
-                               VK_IMAGE_TILING_OPTIMAL, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
+vk::Format HelloTriangleApplication::findDepthFormat() {
+    return findSupportedFormat({vk::Format::eD32Sfloat, vk::Format::eD32SfloatS8Uint, vk::Format::eD24UnormS8Uint},
+                               vk::ImageTiling::eOptimal, vk::FormatFeatureFlagBits::eDepthStencilAttachment);
 }
 
 void HelloTriangleApplication::createDepthResources() {
     auto depthFormat = findDepthFormat();
-    createImage(m_swapChainExtent.width, m_swapChainExtent.height, 1, depthFormat, VK_IMAGE_TILING_OPTIMAL,
-                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_depthImage,
-                m_depthImageMemory);
-    m_depthImageView =
-        createImageView(m_depthImage, static_cast<vk::Format>(depthFormat), vk::ImageAspectFlagBits::eDepth, 1);
+    m_depthImage =
+        createImage(m_swapChainExtent.width, m_swapChainExtent.height, 1, depthFormat, vk::ImageTiling::eOptimal,
+                    vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
+    m_depthImageView = createImageView(m_depthImage.image, depthFormat, vk::ImageAspectFlagBits::eDepth, 1);
 
-    transitionImageLayout(m_depthImage, depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1);
+    transitionImageLayout(m_depthImage.image, depthFormat, vk::ImageLayout::eUndefined,
+                          vk::ImageLayout::eDepthStencilAttachmentOptimal, 1);
 }
 
-VkFormat HelloTriangleApplication::findSupportedFormat(const std::vector<VkFormat>& candidates, VkImageTiling tiling,
-                                                       VkFormatFeatureFlags features) const {
+vk::Format HelloTriangleApplication::findSupportedFormat(vk::ArrayProxy<const vk::Format> candidates,
+                                                         vk::ImageTiling tiling,
+                                                         vk::FormatFeatureFlags features) const {
     for (auto format : candidates) {
-        VkFormatProperties properties;
-        vkGetPhysicalDeviceFormatProperties(*m_physicalDevice, format, &properties);
-        if (tiling == VK_IMAGE_TILING_LINEAR && (properties.linearTilingFeatures & features) == features) {
+        auto properties = m_physicalDevice.getFormatProperties(format);
+        if (tiling == vk::ImageTiling::eLinear && (properties.linearTilingFeatures & features) == features) {
             return format;
-        } else if (tiling == VK_IMAGE_TILING_OPTIMAL && (properties.optimalTilingFeatures & features) == features) {
+        } else if (tiling == vk::ImageTiling::eOptimal && (properties.optimalTilingFeatures & features) == features) {
             return format;
         }
     }
@@ -1696,64 +1649,55 @@ void HelloTriangleApplication::initGUI() {
     ImGui_ImplVulkan_Init(&initInfo);
 }
 
-void HelloTriangleApplication::createImage(uint32_t width, uint32_t height, uint32_t mipLevels, VkFormat format,
-                                           VkImageTiling tiling, VkImageUsageFlags usage,
-                                           VkMemoryPropertyFlags memProperties, VkImage& image,
-                                           VkDeviceMemory& imageMemory) {
-    VkImageCreateInfo imageInfo{};
-    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    imageInfo.imageType = VK_IMAGE_TYPE_2D;
-    imageInfo.extent.depth = 1;
-    imageInfo.extent.width = width;
-    imageInfo.extent.height = height;
-    imageInfo.mipLevels = mipLevels;
-    imageInfo.arrayLayers = 1;
-    imageInfo.format = format;
-    imageInfo.tiling = tiling;
-    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    imageInfo.usage = usage;
-    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-    imageInfo.flags = 0; // Optional
+HelloTriangleApplication::AllocatedImage HelloTriangleApplication::createImage(uint32_t width, uint32_t height,
+                                                                               uint32_t mipLevels, vk::Format format,
+                                                                               vk::ImageTiling tiling,
+                                                                               vk::ImageUsageFlags usage,
+                                                                               vk::MemoryPropertyFlags memProperties) {
+    AllocatedImage image{};
+    vk::ImageCreateInfo imageInfo{
+        .imageType = vk::ImageType::e2D,
+        .format = format,
+        .extent = {.width = width, .height = height, .depth = 1},
+        .mipLevels = mipLevels,
+        .arrayLayers = 1,
+        .samples = vk::SampleCountFlagBits::e1,
+        .tiling = tiling,
+        .usage = usage,
+        .sharingMode = vk::SharingMode::eExclusive,
+        .initialLayout = vk::ImageLayout::eUndefined,
+    };
 
-    if (vkCreateImage(*m_device, &imageInfo, nullptr, &image) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create image!");
-    }
+    image.image = m_device.createImage(imageInfo);
 
-    VkMemoryRequirements memoryRequirements;
-    vkGetImageMemoryRequirements(*m_device, image, &memoryRequirements);
+    auto memoryRequirements = image.image.getMemoryRequirements();
 
-    VkMemoryAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocInfo.allocationSize = memoryRequirements.size;
-    allocInfo.memoryTypeIndex = findMemoryType(memoryRequirements.memoryTypeBits, memProperties);
+    vk::MemoryAllocateInfo allocInfo{
+        .allocationSize = memoryRequirements.size,
+        .memoryTypeIndex = findMemoryType(memoryRequirements.memoryTypeBits, memProperties),
+    };
 
-    if (vkAllocateMemory(*m_device, &allocInfo, nullptr, &imageMemory) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate image memory!");
-    }
-
-    vkBindImageMemory(*m_device, image, imageMemory, 0);
+    image.memory = m_device.allocateMemory(allocInfo);
+    image.image.bindMemory(image.memory, 0);
+    return image;
 }
 
-void HelloTriangleApplication::copyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height) {
-    auto commandBuffer = beginSingleTimeCommands();
+void HelloTriangleApplication::copyBufferToImage(vk::Buffer buffer, vk::Image image, uint32_t width, uint32_t height) {
+    auto cmd = beginSingleTimeCommands();
 
-    VkBufferImageCopy region{};
-    region.bufferOffset = 0;
-    region.bufferRowLength = 0;
-    region.bufferImageHeight = 0;
-
-    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    region.imageSubresource.mipLevel = 0;
-    region.imageSubresource.baseArrayLayer = 0;
-    region.imageSubresource.layerCount = 1;
-
-    region.imageOffset = {0, 0, 0};
-    region.imageExtent = {width, height, 1};
-
-    vkCmdCopyBufferToImage(commandBuffer, buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-
-    endSingleTimeCommands(commandBuffer);
+    vk::BufferImageCopy region{
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor,
+                             .mipLevel = 0,
+                             .baseArrayLayer = 0,
+                             .layerCount = 1},
+        .imageOffset = {0, 0, 0},
+        .imageExtent = {width, height, 1},
+    };
+    cmd.copyBufferToImage(buffer, image, vk::ImageLayout::eTransferDstOptimal, region);
+    endSingleTimeCommands(cmd);
 }
 
 /// \brief
@@ -1765,16 +1709,16 @@ void HelloTriangleApplication::copyBufferToImage(VkBuffer buffer, VkImage image,
 /// \param texWidth width of image
 /// \param texHeight height of image
 /// \param mipLevels Amount of MipLevels that will be generated
-void HelloTriangleApplication::generateMipmaps(VkImage image, VkFormat imageFormat, int32_t texWidth, int32_t texHeight,
-                                               uint32_t mipLevels) {
+void HelloTriangleApplication::generateMipmaps(vk::Image image, vk::Format imageFormat, int32_t texWidth,
+                                               int32_t texHeight, uint32_t mipLevels) {
     // Check if image format supports linear blitting
-    VkFormatProperties formatProperties;
-    vkGetPhysicalDeviceFormatProperties(*m_physicalDevice, imageFormat, &formatProperties);
-    if (!(formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
+
+    if (!(m_physicalDevice.getFormatProperties(imageFormat).optimalTilingFeatures &
+          vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) {
         throw std::runtime_error("texture image format does not support linear blitting!");
     }
 
-    VkCommandBuffer commandBuffer = beginSingleTimeCommands();
+    auto cmd = beginSingleTimeCommands();
 
     VkImageMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1796,33 +1740,32 @@ void HelloTriangleApplication::generateMipmaps(VkImage image, VkFormat imageForm
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
-                             nullptr, 0, nullptr, 1, &barrier);
+        vkCmdPipelineBarrier(*cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                             nullptr, 1, &barrier);
 
-        VkImageBlit blit{};
-        blit.srcOffsets[0] = {0, 0, 0};
-        blit.srcOffsets[1] = {mipWidth, mipHeight, 1};
-        blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        blit.srcSubresource.mipLevel = i - 1;
-        blit.srcSubresource.baseArrayLayer = 0;
-        blit.srcSubresource.layerCount = 1;
-        blit.dstOffsets[0] = {0, 0, 0};
-        blit.dstOffsets[1] = {mipWidth > 1 ? mipWidth / 2 : 1, mipHeight > 1 ? mipHeight / 2 : 1, 1};
-        blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        blit.dstSubresource.mipLevel = i;
-        blit.dstSubresource.baseArrayLayer = 0;
-        blit.dstSubresource.layerCount = 1;
-
-        vkCmdBlitImage(commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
-                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+        vk::ImageBlit blit{
+            .srcSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor,
+                               .mipLevel = i - 1,
+                               .baseArrayLayer = 0,
+                               .layerCount = 1},
+            .srcOffsets = {{vk::Offset3D{0, 0, 0}, vk::Offset3D{mipWidth, mipHeight, 1}}},
+            .dstSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor,
+                               .mipLevel = i,
+                               .baseArrayLayer = 0,
+                               .layerCount = 1},
+            .dstOffsets = {{vk::Offset3D{0, 0, 0},
+                            vk::Offset3D{mipWidth > 1 ? mipWidth / 2 : 1, mipHeight > 1 ? mipHeight / 2 : 1, 1}}},
+        };
+        cmd.blitImage(image, vk::ImageLayout::eTransferSrcOptimal, image, vk::ImageLayout::eTransferDstOptimal, blit,
+                      vk::Filter::eLinear);
 
         barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
-                             nullptr, 0, nullptr, 1, &barrier);
+        vkCmdPipelineBarrier(*cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
+                             0, nullptr, 1, &barrier);
 
         if (mipWidth > 1)
             mipWidth /= 2;
@@ -1836,8 +1779,8 @@ void HelloTriangleApplication::generateMipmaps(VkImage image, VkFormat imageForm
     barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
-    vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
-                         nullptr, 0, nullptr, 1, &barrier);
+    vkCmdPipelineBarrier(*cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
+                         nullptr, 1, &barrier);
 
-    endSingleTimeCommands(commandBuffer);
+    endSingleTimeCommands(cmd);
 }

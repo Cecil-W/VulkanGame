@@ -197,7 +197,7 @@ export class HelloTriangleApplication {
     vk::raii::DescriptorPool m_descriptorPool = nullptr;
     std::vector<vk::raii::DescriptorSet> m_descriptorSets;
 
-    std::vector<VkCommandBuffer> m_commandBuffers;
+    std::vector<vk::raii::CommandBuffer> m_commandBuffers;
 
     std::vector<vk::raii::Semaphore> m_imageAvailableSemaphores;
     std::vector<vk::raii::Semaphore> m_renderFinishedSemaphores;
@@ -990,17 +990,13 @@ void HelloTriangleApplication::createCommandPool() {
 }
 
 void HelloTriangleApplication::createCommandBuffers() {
-    m_commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-
-    VkCommandBufferAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocInfo.commandPool = *m_commandPool;
-    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandBufferCount = (uint32_t)m_commandBuffers.size();
-
-    if (vkAllocateCommandBuffers(*m_device, &allocInfo, m_commandBuffers.data()) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate command buffers!");
-    }
+    m_commandBuffers.reserve(MAX_FRAMES_IN_FLIGHT);
+vk::CommandBufferAllocateInfo allocInfo{
+        .commandPool = *m_commandPool,
+.level = vk::CommandBufferLevel::ePrimary,
+.commandBufferCount = (uint32_t)m_commandBuffers.size(),
+    };
+    m_commandBuffers = m_device.allocateCommandBuffers(allocInfo);
 }
 
 void HelloTriangleApplication::recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIndex) {
@@ -1079,8 +1075,8 @@ void HelloTriangleApplication::drawFrame() {
 
     m_device.resetFences(*m_inFlightFences[m_currentFrame]);
 
-    vkResetCommandBuffer(m_commandBuffers[m_currentFrame], 0);
-    recordCommandBuffer(m_commandBuffers[m_currentFrame], imageIndex);
+    vkResetCommandBuffer(*m_commandBuffers[m_currentFrame], 0);
+    recordCommandBuffer(*m_commandBuffers[m_currentFrame], imageIndex);
 
     updateUniformBuffer(m_currentFrame);
 
@@ -1092,7 +1088,7 @@ void HelloTriangleApplication::drawFrame() {
     submitInfo.pWaitSemaphores = &waitSemaphores;
     submitInfo.pWaitDstStageMask = waitStages;
     submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &m_commandBuffers[m_currentFrame];
+    submitInfo.pCommandBuffers = reinterpret_cast<VkCommandBuffer const*>(&*m_commandBuffers[m_currentFrame]);
     VkSemaphore submitSemaphore = *m_renderFinishedSemaphores[imageIndex];
     submitInfo.signalSemaphoreCount = 1;
     submitInfo.pSignalSemaphores = &submitSemaphore;

@@ -3,3 +3,5 @@ CompileFlags:
     - -fmodule-file=*
     - -fmodule-output=*
     - -fmodule-mapper=*
+Completion:
+  HeaderInsertion: Never

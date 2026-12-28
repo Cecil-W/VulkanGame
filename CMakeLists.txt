@@ -58,6 +58,34 @@ target_sources(imgui_module
 target_compile_definitions(imgui_module PRIVATE IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 target_link_libraries(imgui_module PUBLIC glfw Vulkan::Vulkan)
 
+# ----- Third-party libraries as C++20 modules (import glfw; import glm; import glm.hash; import stb_image; import tinyobj;) -----
+add_library(third_party_modules)
+target_sources(third_party_modules
+    PUBLIC
+        FILE_SET CXX_MODULES
+        FILES
+            modules/glfw.cppm
+            modules/stb_image.cppm
+            modules/tinyobj.cppm
+    PUBLIC
+        FILE_SET glm_module TYPE CXX_MODULES
+        BASE_DIRS ${Vulkan_INCLUDE_DIR}
+        FILES
+            ${Vulkan_INCLUDE_DIR}/glm/glm.cppm
+)
+target_include_directories(third_party_modules PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# glm's config macros must be identical everywhere glm headers are parsed
+target_compile_definitions(third_party_modules PUBLIC
+    GLM_FORCE_RADIANS
+    GLM_FORCE_DEPTH_ZERO_TO_ONE
+)
+target_compile_definitions(third_party_modules PRIVATE
+    GLM_ENABLE_EXPERIMENTAL
+    GLM_GTC_INLINE_NAMESPACE
+    GLM_EXT_INLINE_NAMESPACE
+)
+target_link_libraries(third_party_modules PUBLIC glfw Vulkan::Vulkan)
+
 # ----- Game -----
 add_executable(Game)
 
@@ -66,6 +94,7 @@ target_link_libraries(Game PRIVATE
     Vulkan::Vulkan
     imgui_module
     Vulkan::HppModule
+    third_party_modules
 )
 
 target_sources(Game PRIVATE
@@ -75,9 +104,7 @@ target_sources(Game PRIVATE
 
 target_sources(Game
     PRIVATE
-        VulkanGame.cpp
-        tiny_obj_loader.h
-        stb_image.h)
+        VulkanGame.cpp)
 
 if(MINGW)
     target_link_options(Game PRIVATE -static)

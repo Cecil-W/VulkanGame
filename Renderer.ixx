@@ -1,24 +1,20 @@
 module;
 
-#define GLFW_INCLUDE_VULKAN
-#include <GLFW/glfw3.h>
-
-#define GLM_FORCE_RADIANS
-#define GLM_FORCE_DEPTH_ZERO_TO_ONE
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#define GLM_ENABLE_EXPERIMENTAL
-#include <glm/gtx/hash.hpp>
-
-#define STB_IMAGE_IMPLEMENTATION
-#include "stb_image.h"
-
-#define TINYOBJLOADER_IMPLEMENTATION
-#include "tiny_obj_loader.h"
+// Small C headers for fprintf/stderr, abort, strcmp, memcpy (stderr is a macro,
+// so import std can't provide it)
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 export module Renderer;
 
 import std;
+import std.compat;
+
+import glm;
+import glfw;
+import stb_image;
+import tinyobj;
 
 import imgui;
 import imgui_impl_glfw;

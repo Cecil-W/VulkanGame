@@ -64,26 +64,6 @@ struct Vertex {
         };
     }
 
-    static std::array<VkVertexInputAttributeDescription, 3> getAttributeDescriptionsold() {
-        std::array<VkVertexInputAttributeDescription, 3> attributeDescriptions{};
-        attributeDescriptions[0].binding = 0;
-        attributeDescriptions[0].location = 0;
-        attributeDescriptions[0].format = VK_FORMAT_R32G32B32_SFLOAT;
-        attributeDescriptions[0].offset = offsetof(Vertex, pos);
-
-        attributeDescriptions[1].binding = 0;
-        attributeDescriptions[1].location = 1;
-        attributeDescriptions[1].format = VK_FORMAT_R32G32B32_SFLOAT;
-        attributeDescriptions[1].offset = offsetof(Vertex, color);
-
-        attributeDescriptions[2].binding = 0;
-        attributeDescriptions[2].location = 2;
-        attributeDescriptions[2].format = VK_FORMAT_R32G32_SFLOAT;
-        attributeDescriptions[2].offset = offsetof(Vertex, texCoord);
-
-        return attributeDescriptions;
-    }
-
     static std::array<vk::VertexInputAttributeDescription, 3> getAttributeDescriptions() {
         return {{
             {
@@ -134,11 +114,11 @@ static bool hasStencilComponent(VkFormat format) {
     return format == VK_FORMAT_D32_SFLOAT_S8_UINT || format == VK_FORMAT_D24_UNORM_S8_UINT;
 }
 
-static void check_vk_result(VkResult err) {
-    if (err == 0)
+static void check_vk_result(vk::Result err) {
+    if (std::to_underlying(err) == 0)
         return;
-    fprintf(stderr, "[vulkan] Error: VkResult = %d\n", err);
-    if (err < 0)
+    std::println(std::cerr, "[vulkan] Error: VkResult = {}", vk::to_string(err));
+    if (std::to_underlying(err) < 0)
         abort();
 }
 
@@ -233,10 +213,9 @@ export class HelloTriangleApplication {
 
     [[nodiscard]] std::vector<const char*> getRequiredInstanceExtensions();
 
-    static VKAPI_ATTR vk::Bool32 VKAPI_CALL debugCallback(vk::DebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
-                                                          vk::DebugUtilsMessageTypeFlagsEXT messageType,
-                                                          const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData,
-                                                          void* pUserData);
+    static vk::Bool32 debugCallback(vk::DebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+                                    vk::DebugUtilsMessageTypeFlagsEXT messageType,
+                                    const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData);
 
     vk::DebugUtilsMessengerCreateInfoEXT populateDebugMessengerCreateInfo();
 
@@ -501,8 +480,7 @@ void HelloTriangleApplication::mainLoop() {
 
         drawFrame();
     }
-
-    vkDeviceWaitIdle(*m_device);
+    m_device.waitIdle();
 }
 
 void HelloTriangleApplication::cleanup() {
@@ -511,7 +489,10 @@ void HelloTriangleApplication::cleanup() {
     ImGui::DestroyContext();
 
     cleanupSwapChain();
+    m_swapChain = nullptr;
+    m_surface = nullptr;
 
+    // TODO wrap in an RAII class, which is declared before m_instance, then i could remove the cleanup above
     glfwDestroyWindow(m_window);
     glfwTerminate();
 }
@@ -572,9 +553,10 @@ std::vector<const char*> HelloTriangleApplication::getRequiredInstanceExtensions
     return extensions;
 }
 
-VKAPI_ATTR vk::Bool32 VKAPI_CALL HelloTriangleApplication::debugCallback(
-    vk::DebugUtilsMessageSeverityFlagBitsEXT messageSeverity, vk::DebugUtilsMessageTypeFlagsEXT messageType,
-    const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData) {
+vk::Bool32 HelloTriangleApplication::debugCallback(vk::DebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+                                                   vk::DebugUtilsMessageTypeFlagsEXT messageType,
+                                                   const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData,
+                                                   void* pUserData) {
     std::println(std::cerr, "[{}][{}] {}", vk::to_string(messageSeverity), vk::to_string(messageType),
                  pCallbackData->pMessage);
     return vk::False;
@@ -689,7 +671,8 @@ void HelloTriangleApplication::createLogicalDevice() {
 
 void HelloTriangleApplication::createSurface() {
     VkSurfaceKHR raw = nullptr;
-    if (glfwCreateWindowSurface(*m_instance, m_window, nullptr, &raw) != VK_SUCCESS) {
+    if (static_cast<vk::Result>(glfwCreateWindowSurface(*m_instance, m_window, nullptr, &raw)) !=
+        vk::Result::eSuccess) {
         throw std::runtime_error("failed to create window surface!");
     }
     m_surface = vk::raii::SurfaceKHR{m_instance, raw};
@@ -805,8 +788,8 @@ void HelloTriangleApplication::createGraphicsPipeline() {
     };
 
     vk::PipelineRasterizationStateCreateInfo rasterizer{
-        .depthClampEnable = VK_FALSE,
-        .rasterizerDiscardEnable = VK_FALSE,
+        .depthClampEnable = vk::False,
+        .rasterizerDiscardEnable = vk::False,
         .polygonMode = vk::PolygonMode::eFill,
         .cullMode = vk::CullModeFlagBits::eBack,
         .frontFace = vk::FrontFace::eCounterClockwise,
@@ -816,11 +799,11 @@ void HelloTriangleApplication::createGraphicsPipeline() {
 
     vk::PipelineMultisampleStateCreateInfo multisampling{
         .rasterizationSamples = vk::SampleCountFlagBits::e1,
-        .sampleShadingEnable = VK_FALSE,
+        .sampleShadingEnable = vk::False,
         .minSampleShading = 1.0f,
         .pSampleMask = nullptr,
-        .alphaToCoverageEnable = VK_FALSE,
-        .alphaToOneEnable = VK_FALSE,
+        .alphaToCoverageEnable = vk::False,
+        .alphaToOneEnable = vk::False,
     };
 
     vk::PipelineColorBlendAttachmentState colorBlendAttachment{
@@ -901,54 +884,53 @@ std::vector<uint32_t> HelloTriangleApplication::readSpirV(const std::filesystem:
 }
 
 void HelloTriangleApplication::createRenderPass() {
-    VkAttachmentDescription colorAttachment{};
-    colorAttachment.format = static_cast<VkFormat>(m_swapChainImageFormat);
-    colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-    colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    colorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    vk::AttachmentDescription colorAttachment{};
+    colorAttachment.format = m_swapChainImageFormat;
+    colorAttachment.samples = vk::SampleCountFlagBits::e1;
+    colorAttachment.loadOp = vk::AttachmentLoadOp::eClear;
+    colorAttachment.storeOp = vk::AttachmentStoreOp::eStore;
+    colorAttachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
+    colorAttachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
+    colorAttachment.initialLayout = vk::ImageLayout::eUndefined;
+    colorAttachment.finalLayout = vk::ImageLayout::ePresentSrcKHR;
 
-    VkAttachmentReference colorAttachmentRef{};
+    vk::AttachmentReference colorAttachmentRef{};
     colorAttachmentRef.attachment = 0;
-    colorAttachmentRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    colorAttachmentRef.layout = vk::ImageLayout::eColorAttachmentOptimal;
 
-    VkAttachmentDescription depthAttachment{};
-    depthAttachment.format = static_cast<VkFormat>(findDepthFormat());
-    depthAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-    depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    depthAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    depthAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    depthAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    depthAttachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    vk::AttachmentDescription depthAttachment{};
+    depthAttachment.format = findDepthFormat();
+    depthAttachment.samples = vk::SampleCountFlagBits::e1;
+    depthAttachment.loadOp = vk::AttachmentLoadOp::eClear;
+    depthAttachment.storeOp = vk::AttachmentStoreOp::eDontCare;
+    depthAttachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
+    depthAttachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
+    depthAttachment.initialLayout = vk::ImageLayout::eUndefined;
+    depthAttachment.finalLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
 
-    VkAttachmentReference depthAttachmentRef{.attachment = 1,
-                                             .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    vk::AttachmentReference depthAttachmentRef{.attachment = 1,
+                                               .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal};
 
-    std::array<VkAttachmentDescription, 2> attachments{colorAttachment, depthAttachment};
+    std::array<vk::AttachmentDescription, 2> attachments{colorAttachment, depthAttachment};
 
-    VkSubpassDescription subpass{};
-    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    vk::SubpassDescription subpass{};
+    subpass.pipelineBindPoint = vk::PipelineBindPoint::eGraphics;
     subpass.colorAttachmentCount = 1;
     subpass.pColorAttachments = &colorAttachmentRef;
     subpass.pDepthStencilAttachment = &depthAttachmentRef;
 
-    VkSubpassDependency subpassDependency{};
-    subpassDependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    vk::SubpassDependency subpassDependency{};
+    subpassDependency.srcSubpass = vk::SubpassExternal;
     subpassDependency.srcStageMask =
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    subpassDependency.srcAccessMask = 0;
+        vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eEarlyFragmentTests;
+    subpassDependency.srcAccessMask = vk::AccessFlagBits::eNone;
     subpassDependency.dstSubpass = 0;
     subpassDependency.dstStageMask =
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+        vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eEarlyFragmentTests;
     subpassDependency.dstAccessMask =
-        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        vk::AccessFlagBits::eColorAttachmentWrite | vk::AccessFlagBits::eDepthStencilAttachmentWrite;
 
-    VkRenderPassCreateInfo renderPassInfo{};
-    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    vk::RenderPassCreateInfo renderPassInfo{};
     renderPassInfo.attachmentCount = static_cast<uint32_t>(attachments.size());
     renderPassInfo.pAttachments = attachments.data();
     renderPassInfo.subpassCount = 1;
@@ -956,22 +938,22 @@ void HelloTriangleApplication::createRenderPass() {
     renderPassInfo.dependencyCount = 1;
     renderPassInfo.pDependencies = &subpassDependency;
 
-    m_renderPass = m_device.createRenderPass(reinterpret_cast<const vk::RenderPassCreateInfo&>(renderPassInfo));
+    m_renderPass = m_device.createRenderPass(renderPassInfo);
 }
 
 void HelloTriangleApplication::createFrameBuffers() {
     m_swapChainFramebuffers.clear();
     for (auto const& imageView : m_swapChainImageViews) {
-        std::array<VkImageView, 2> attachments = {*imageView, *m_depthImageView};
+        std::array<vk::ImageView, 2> attachments = {*imageView, *m_depthImageView};
 
-        VkFramebufferCreateInfo framebufferInfo{};
-        framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-        framebufferInfo.renderPass = *m_renderPass;
-        framebufferInfo.attachmentCount = static_cast<uint32_t>(attachments.size());
-        framebufferInfo.pAttachments = attachments.data();
-        framebufferInfo.width = m_swapChainExtent.width;
-        framebufferInfo.height = m_swapChainExtent.height;
-        framebufferInfo.layers = 1;
+        vk::FramebufferCreateInfo framebufferInfo{
+            .renderPass = *m_renderPass,
+            .attachmentCount = static_cast<uint32_t>(attachments.size()),
+            .pAttachments = attachments.data(),
+            .width = m_swapChainExtent.width,
+            .height = m_swapChainExtent.height,
+            .layers = 1,
+        };
 
         m_swapChainFramebuffers.push_back(
             m_device.createFramebuffer(reinterpret_cast<const vk::FramebufferCreateInfo&>(framebufferInfo)));
@@ -994,7 +976,7 @@ void HelloTriangleApplication::createCommandBuffers() {
     vk::CommandBufferAllocateInfo allocInfo{
         .commandPool = *m_commandPool,
         .level = vk::CommandBufferLevel::ePrimary,
-        .commandBufferCount = (uint32_t)m_commandBuffers.size(),
+        .commandBufferCount = MAX_FRAMES_IN_FLIGHT,
     };
     m_commandBuffers = m_device.allocateCommandBuffers(allocInfo);
 }
@@ -1033,7 +1015,7 @@ void HelloTriangleApplication::recordCommandBuffer(vk::raii::CommandBuffer const
         .extent = m_swapChainExtent,
     };
     cmd.setScissor(0, scissor);
-    cmd.bindVertexBuffers(0, *m_vertexBuffer.buffer, {});
+    cmd.bindVertexBuffers(0, *m_vertexBuffer.buffer, {0});
     cmd.bindIndexBuffer(m_indexBuffer.buffer, 0, vk::IndexType::eUint32);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, m_pipelineLayout, 0, *m_descriptorSets[m_currentFrame],
                            {});
@@ -1047,59 +1029,47 @@ void HelloTriangleApplication::recordCommandBuffer(vk::raii::CommandBuffer const
 }
 
 void HelloTriangleApplication::drawFrame() {
-    std::ignore =
-        m_device.waitForFences(*m_inFlightFences[m_currentFrame], vk::True, std::numeric_limits<uint64_t>::max());
+    constexpr auto NO_TIMEOUT = std::numeric_limits<uint64_t>::max();
+    std::ignore = m_device.waitForFences(*m_inFlightFences[m_currentFrame], vk::True, NO_TIMEOUT);
 
-    uint32_t imageIndex;
-    VkResult result = vkAcquireNextImageKHR(*m_device, *m_swapChain, std::numeric_limits<uint64_t>::max(),
-                                            *m_imageAvailableSemaphores[m_currentFrame], VK_NULL_HANDLE, &imageIndex);
-
-    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+    auto [result, imageIndex] = m_swapChain.acquireNextImage(NO_TIMEOUT, m_imageAvailableSemaphores[m_currentFrame]);
+    if (result == vk::Result::eErrorOutOfDateKHR) {
         recreateSwapChain();
         return;
-    } else if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+    } else if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
         throw std::runtime_error("failed to acquire swap chain image!");
     }
 
     m_device.resetFences(*m_inFlightFences[m_currentFrame]);
-
-    vkResetCommandBuffer(*m_commandBuffers[m_currentFrame], 0);
+    m_commandBuffers[m_currentFrame].reset();
     recordCommandBuffer(m_commandBuffers[m_currentFrame], imageIndex);
-
     updateUniformBuffer(m_currentFrame);
 
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    VkSemaphore waitSemaphores = *m_imageAvailableSemaphores[m_currentFrame];
-    VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-    submitInfo.waitSemaphoreCount = 1;
-    submitInfo.pWaitSemaphores = &waitSemaphores;
-    submitInfo.pWaitDstStageMask = waitStages;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = reinterpret_cast<VkCommandBuffer const*>(&*m_commandBuffers[m_currentFrame]);
-    VkSemaphore submitSemaphore = *m_renderFinishedSemaphores[imageIndex];
-    submitInfo.signalSemaphoreCount = 1;
-    submitInfo.pSignalSemaphores = &submitSemaphore;
+    vk::PipelineStageFlags waitStages = vk::PipelineStageFlagBits::eColorAttachmentOutput;
+    vk::SubmitInfo submitInfo{
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &*m_imageAvailableSemaphores[m_currentFrame],
+        .pWaitDstStageMask = &waitStages,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &*m_commandBuffers[m_currentFrame],
+        .signalSemaphoreCount = 1,
+        .pSignalSemaphores = &*m_renderFinishedSemaphores[imageIndex],
+    };
+    m_graphicsQueue.submit(submitInfo, m_inFlightFences[m_currentFrame]);
 
-    if (vkQueueSubmit(*m_graphicsQueue, 1, &submitInfo, *m_inFlightFences[m_currentFrame]) != VK_SUCCESS) {
-        throw std::runtime_error("failed to submit draw command buffer!");
-    }
-
-    VkPresentInfoKHR presentInfo{};
-    presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-    presentInfo.waitSemaphoreCount = 1;
-    presentInfo.pWaitSemaphores = &submitSemaphore;
-    VkSwapchainKHR swapChains[] = {*m_swapChain};
-    presentInfo.swapchainCount = 1;
-    presentInfo.pSwapchains = swapChains;
-    presentInfo.pImageIndices = &imageIndex;
-
-    result = vkQueuePresentKHR(*m_presentQueue, &presentInfo);
-
-    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR || m_framebufferResized) {
+    vk::PresentInfoKHR presentInfo{
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &*m_renderFinishedSemaphores[imageIndex],
+        .swapchainCount = 1,
+        .pSwapchains = &*m_swapChain,
+        .pImageIndices = &imageIndex,
+    };
+    auto presentResult = m_presentQueue.presentKHR(presentInfo);
+    if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR ||
+        m_framebufferResized) {
         m_framebufferResized = false;
         recreateSwapChain();
-    } else if (result != VK_SUCCESS) {
+    } else if (presentResult != vk::Result::eSuccess) {
         throw std::runtime_error("failed to present swap chain image!");
     }
 
@@ -1440,8 +1410,8 @@ void HelloTriangleApplication::transitionImageLayout(vk::Image image, vk::Format
     vk::ImageMemoryBarrier barrier{
         .oldLayout = oldLayout,
         .newLayout = newLayout,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+        .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
         .image = image,
     };
     vk::ImageAspectFlags aspectMask = (newLayout == vk::ImageLayout::eDepthStencilAttachmentOptimal)
@@ -1518,14 +1488,14 @@ void HelloTriangleApplication::createTextureSampler() {
         .addressModeV = vk::SamplerAddressMode::eRepeat,
         .addressModeW = vk::SamplerAddressMode::eRepeat,
         .mipLodBias = 0.0f,
-        .anisotropyEnable = VK_TRUE,
+        .anisotropyEnable = vk::True,
         .maxAnisotropy = properties.limits.maxSamplerAnisotropy,
-        .compareEnable = VK_FALSE,
+        .compareEnable = vk::False,
         .compareOp = vk::CompareOp::eAlways,
         .minLod = 0.0f,
         .maxLod = static_cast<float>(m_mipLevels),
         .borderColor = vk::BorderColor::eIntOpaqueBlack,
-        .unnormalizedCoordinates = VK_FALSE,
+        .unnormalizedCoordinates = vk::False,
     };
 
     m_textureSampler = m_device.createSampler(samplerInfo);
@@ -1621,7 +1591,7 @@ void HelloTriangleApplication::initGUI() {
                 .RenderPass = *m_renderPass,
                 //.MSAASamples = , // adapted this when i implement MSAA
             },
-        .CheckVkResultFn = check_vk_result,
+        .CheckVkResultFn = [](auto result) { check_vk_result(static_cast<vk::Result>(result)); },
     };
 
     ImGui_ImplVulkan_Init(&initInfo);
@@ -1698,12 +1668,11 @@ void HelloTriangleApplication::generateMipmaps(vk::Image image, vk::Format image
 
     auto cmd = beginSingleTimeCommands();
 
-    VkImageMemoryBarrier barrier{};
-    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    vk::ImageMemoryBarrier barrier{};
     barrier.image = image;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.srcQueueFamilyIndex = vk::QueueFamilyIgnored;
+    barrier.dstQueueFamilyIndex = vk::QueueFamilyIgnored;
+    barrier.subresourceRange.aspectMask = vk::ImageAspectFlagBits::eColor;
     barrier.subresourceRange.baseArrayLayer = 0;
     barrier.subresourceRange.layerCount = 1;
     barrier.subresourceRange.levelCount = 1;
@@ -1713,13 +1682,13 @@ void HelloTriangleApplication::generateMipmaps(vk::Image image, vk::Format image
 
     for (uint32_t i = 1; i < mipLevels; i++) {
         barrier.subresourceRange.baseMipLevel = i - 1;
-        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+        barrier.newLayout = vk::ImageLayout::eTransferSrcOptimal;
+        barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+        barrier.dstAccessMask = vk::AccessFlagBits::eTransferRead;
 
-        vkCmdPipelineBarrier(*cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
-                             nullptr, 1, &barrier);
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer, {}, nullptr,
+                            nullptr, barrier);
 
         vk::ImageBlit blit{
             .srcSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor,
@@ -1737,13 +1706,13 @@ void HelloTriangleApplication::generateMipmaps(vk::Image image, vk::Format image
         cmd.blitImage(image, vk::ImageLayout::eTransferSrcOptimal, image, vk::ImageLayout::eTransferDstOptimal, blit,
                       vk::Filter::eLinear);
 
-        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = vk::ImageLayout::eTransferSrcOptimal;
+        barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+        barrier.srcAccessMask = vk::AccessFlagBits::eTransferRead;
+        barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
 
-        vkCmdPipelineBarrier(*cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
-                             0, nullptr, 1, &barrier);
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {},
+                            nullptr, nullptr, barrier);
 
         if (mipWidth > 1)
             mipWidth /= 2;
@@ -1752,13 +1721,13 @@ void HelloTriangleApplication::generateMipmaps(vk::Image image, vk::Format image
     }
 
     barrier.subresourceRange.baseMipLevel = mipLevels - 1;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+    barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+    barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
 
-    vkCmdPipelineBarrier(*cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
-                         nullptr, 1, &barrier);
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {},
+                        barrier);
 
     endSingleTimeCommands(cmd);
 }

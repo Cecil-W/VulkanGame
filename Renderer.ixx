@@ -1,10 +1,6 @@
 module;
 
-// Small C headers for fprintf/stderr, abort, strcmp, memcpy (stderr is a macro,
-// so import std can't provide it)
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <cstddef>
 
 export module Renderer;
 
@@ -162,10 +158,10 @@ export class HelloTriangleApplication {
     vk::raii::CommandPool m_commandPool = nullptr;
 
     // existing members
-    GLFWwindow* m_window;
+    GLFWwindow* m_window = nullptr;
     uint32_t m_window_width, m_window_height;
 
-    ImGuiIO& m_io;
+    ImGuiIO* m_io = nullptr;
 
     std::vector<Vertex> vertices;
     std::vector<uint32_t> vertexIndices;
@@ -198,7 +194,7 @@ export class HelloTriangleApplication {
 
     bool m_framebufferResized = false;
 
-    void initWindow(const int width, const int height);
+    void initWindow(int width, int height);
     void initVulkan();
     void mainLoop();
     void cleanup();
@@ -299,6 +295,20 @@ export class HelloTriangleApplication {
 
     void endSingleTimeCommands(vk::raii::CommandBuffer const& commandBuffer);
 
+    struct ImageTransition {
+        vk::ImageLayout oldLayout;
+        vk::ImageLayout newLayout;
+        vk::PipelineStageFlags2 srcStage;
+        vk::AccessFlags2 srcAccess;
+        vk::PipelineStageFlags2 dstStage;
+        vk::AccessFlags2 dstAccess;
+        vk::ImageAspectFlags aspect = vk::ImageAspectFlagBits::eColor;
+        uint32_t baseMipLevel = 0;
+        uint32_t levelCount = 1;
+    };
+
+    static void transitionImage(vk::raii::CommandBuffer const& cmd, vk::Image image, ImageTransition const& trs);
+
     void transitionImageLayout(vk::Image image, vk::Format format, vk::ImageLayout oldLayout, vk::ImageLayout newLayout,
                                uint32_t mipLevels);
 
@@ -334,7 +344,7 @@ void HelloTriangleApplication::run() {
     cleanup();
 }
 
-HelloTriangleApplication::HelloTriangleApplication() : m_io((ImGui::CreateContext(), ImGui::GetIO())) {}
+HelloTriangleApplication::HelloTriangleApplication() : m_io((ImGui::CreateContext(), &ImGui::GetIO())) {}
 
 void HelloTriangleApplication::key_handler(GLFWwindow* window, int key, [[maybe_unused]] int scancode, int action,
                                            [[maybe_unused]] int mods) {
@@ -356,7 +366,7 @@ void HelloTriangleApplication::key_handler(GLFWwindow* window, int key, [[maybe_
         viewport_y = viewport_y + 5.f;
         break;
     case GLFW_KEY_UNKNOWN:
-        fprintf(stderr, "Unknown key pressed\n");
+        std::println(std::cerr, "Unknown key pressed");
         break;
     default:
         break;
@@ -467,7 +477,7 @@ void HelloTriangleApplication::mainLoop() {
         {
             ImGui::SetNextWindowPos({0, 0});
             ImGui::Begin("Frame Rate");
-            ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / m_io.Framerate, m_io.Framerate);
+            ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / m_io->Framerate, m_io->Framerate);
             ImGui::End();
         }
 
@@ -591,19 +601,26 @@ void HelloTriangleApplication::pickPhysicalDevice() {
 
 bool HelloTriangleApplication::isDeviceSuitable(const vk::raii::PhysicalDevice& physicalDevice) {
     auto indices = findQueueFamilies(physicalDevice);
-    if (!indices.isComplete())
+    if (!indices.isComplete()) {
         return false;
-    if (!checkDeviceExtensionSupport(physicalDevice))
+    }
+    if (!checkDeviceExtensionSupport(physicalDevice)) {
         return false;
+    }
 
     auto swapChainSupport = querySwapChainSupport(physicalDevice);
-    if (swapChainSupport.formats.empty() || swapChainSupport.presentModes.empty())
+    if (swapChainSupport.formats.empty() || swapChainSupport.presentModes.empty()) {
         return false;
+    }
 
-    auto featuresChain = physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan13Features>();
+    if (physicalDevice.getProperties2().properties.apiVersion < vk::ApiVersion13) {
+        return false;
+    }
 
-    // TODO for dynamic rendering: test the feature support
-    return featuresChain.get().features.samplerAnisotropy;
+    auto featureList = physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan13Features>();
+    auto const& features = featureList.get<vk::PhysicalDeviceFeatures2>().features;
+    auto const& featuresVk13 = featureList.get<vk::PhysicalDeviceVulkan13Features>();
+    return features.samplerAnisotropy && featuresVk13.dynamicRendering && featuresVk13.synchronization2;
 }
 
 QueueFamilyIndices HelloTriangleApplication::findQueueFamilies(const vk::raii::PhysicalDevice& physicalDevice) {
@@ -646,19 +663,22 @@ void HelloTriangleApplication::createLogicalDevice() {
     }
 
     // maybe this should be combined with the features in 'isDeviceSuitable'
-    vk::PhysicalDeviceFeatures deviceFeatures{
-        .samplerAnisotropy = vk::True,
+    vk::PhysicalDeviceFeatures2 deviceFeatures{
+        .features = {.samplerAnisotropy = vk::True},
     };
 
-    vk::DeviceCreateInfo createInfo{
-        .queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size()),
-        .pQueueCreateInfos = queueCreateInfos.data(),
-        .enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
-        .ppEnabledExtensionNames = deviceExtensions.data(),
-        .pEnabledFeatures = &deviceFeatures,
+    vk::StructureChain<vk::DeviceCreateInfo, vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan13Features> chain{
+        {
+            .queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size()),
+            .pQueueCreateInfos = queueCreateInfos.data(),
+            .enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
+            .ppEnabledExtensionNames = deviceExtensions.data(),
+        },
+        {.features = {.samplerAnisotropy = vk::True}},
+        {.synchronization2 = vk::True, .dynamicRendering = vk::True},
     };
 
-    m_device = m_physicalDevice.createDevice(createInfo);
+    m_device = m_physicalDevice.createDevice(chain.get<vk::DeviceCreateInfo>());
 
     m_graphicsQueueIndex = indices.graphicsFamily.value();
     m_graphicsQueue = m_device.getQueue(m_graphicsQueueIndex, 0);
@@ -721,10 +741,10 @@ vk::Extent2D HelloTriangleApplication::chooseSwapExtent(const vk::SurfaceCapabil
         glfwGetFramebufferSize(m_window, &width, &height);
 
         return {
-            .width = std::clamp(static_cast<uint32_t>(width), capabilities.minImageExtent.height,
-                                capabilities.maxImageExtent.height),
-            .height = std::clamp(static_cast<uint32_t>(height), capabilities.minImageExtent.width,
-                                 capabilities.maxImageExtent.width),
+            .width = std::clamp(static_cast<uint32_t>(width), capabilities.minImageExtent.width,
+                                capabilities.maxImageExtent.width),
+            .height = std::clamp(static_cast<uint32_t>(height), capabilities.minImageExtent.height,
+                                 capabilities.maxImageExtent.height),
         };
     }
 }
@@ -1282,12 +1302,11 @@ void HelloTriangleApplication::createDescriptorSets() {
 void HelloTriangleApplication::createTextureImage() {
     int texWidth, texHeight, texChannels;
     stbi_uc* pixels = stbi_load(TEXTURE_PATH, &texWidth, &texHeight, &texChannels, STBI_rgb_alpha);
-    vk::DeviceSize imageSize = texWidth * texHeight * 4;
-    m_mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(texWidth, texHeight)))) + 1;
-
-    if (!pixels) {
+    if (pixels == nullptr) {
         throw std::runtime_error("failed to load texture image!");
     }
+    vk::DeviceSize imageSize = texWidth * texHeight * 4;
+    m_mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(texWidth, texHeight)))) + 1;
 
     // creating host visable memory, maping it, and then copying the pixels to it
     auto buffer = createBuffer(imageSize, vk::BufferUsageFlagBits::eTransferSrc,
@@ -1304,8 +1323,19 @@ void HelloTriangleApplication::createTextureImage() {
                                      vk::ImageUsageFlagBits::eSampled,
                                  vk::MemoryPropertyFlagBits::eDeviceLocal);
 
-    transitionImageLayout(m_textureImage.image, vk::Format::eR8G8B8A8Srgb, vk::ImageLayout::eUndefined,
-                          vk::ImageLayout::eTransferDstOptimal, m_mipLevels);
+    auto cmd = beginSingleTimeCommands();
+    transitionImage(cmd, m_textureImage.image,
+                    {
+                        .oldLayout = vk::ImageLayout::eUndefined,
+                        .newLayout = vk::ImageLayout::eTransferDstOptimal,
+                        .srcStage = vk::PipelineStageFlagBits2::eNone,
+                        .srcAccess = vk::AccessFlagBits2::eNone,
+                        .dstStage = vk::PipelineStageFlagBits2::eCopy,
+                        .dstAccess = vk::AccessFlagBits2::eTransferWrite,
+                        .levelCount = m_mipLevels,
+                    });
+    endSingleTimeCommands(cmd);
+
     copyBufferToImage(*buffer.buffer, m_textureImage.image, static_cast<uint32_t>(texWidth),
                       static_cast<uint32_t>(texHeight));
 
@@ -1394,6 +1424,30 @@ void HelloTriangleApplication::copyBuffer(vk::Buffer srcBuffer, vk::Buffer dstBu
     cmd.copyBuffer(srcBuffer, dstBuffer, copyRegion);
 
     endSingleTimeCommands(cmd);
+}
+
+void HelloTriangleApplication::transitionImage(vk::raii::CommandBuffer const& cmd, vk::Image image,
+                                               ImageTransition const& trs) {
+    vk::ImageMemoryBarrier2 barrier{
+        .srcStageMask = trs.srcStage,
+        .srcAccessMask = trs.srcAccess,
+        .dstStageMask = trs.dstStage,
+        .dstAccessMask = trs.dstAccess,
+        .oldLayout = trs.oldLayout,
+        .newLayout = trs.newLayout,
+        .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+        .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
+        .image = image,
+        .subresourceRange =
+            {
+                .aspectMask = trs.aspect,
+                .baseMipLevel = trs.baseMipLevel,
+                .levelCount = trs.levelCount,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+    };
+    cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
 }
 
 void HelloTriangleApplication::transitionImageLayout(vk::Image image, vk::Format format, vk::ImageLayout oldLayout,
@@ -1664,66 +1718,81 @@ void HelloTriangleApplication::generateMipmaps(vk::Image image, vk::Format image
 
     auto cmd = beginSingleTimeCommands();
 
-    vk::ImageMemoryBarrier barrier{};
-    barrier.image = image;
-    barrier.srcQueueFamilyIndex = vk::QueueFamilyIgnored;
-    barrier.dstQueueFamilyIndex = vk::QueueFamilyIgnored;
-    barrier.subresourceRange.aspectMask = vk::ImageAspectFlagBits::eColor;
-    barrier.subresourceRange.baseArrayLayer = 0;
-    barrier.subresourceRange.layerCount = 1;
-    barrier.subresourceRange.levelCount = 1;
-
     int32_t mipWidth = texWidth;
     int32_t mipHeight = texHeight;
 
     for (uint32_t i = 1; i < mipLevels; i++) {
-        barrier.subresourceRange.baseMipLevel = i - 1;
-        barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
-        barrier.newLayout = vk::ImageLayout::eTransferSrcOptimal;
-        barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-        barrier.dstAccessMask = vk::AccessFlagBits::eTransferRead;
-
-        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer, {}, nullptr,
-                            nullptr, barrier);
+        transitionImage(cmd, image,
+                        {
+                            .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+                            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+                            .srcStage = vk::PipelineStageFlagBits2::eAllTransfer,
+                            .srcAccess = vk::AccessFlagBits2::eTransferWrite,
+                            .dstStage = vk::PipelineStageFlagBits2::eBlit,
+                            .dstAccess = vk::AccessFlagBits2::eTransferRead,
+                            .baseMipLevel = i - 1,
+                        });
 
         vk::ImageBlit blit{
-            .srcSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor,
-                               .mipLevel = i - 1,
-                               .baseArrayLayer = 0,
-                               .layerCount = 1},
-            .srcOffsets = {{vk::Offset3D{0, 0, 0}, vk::Offset3D{mipWidth, mipHeight, 1}}},
-            .dstSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor,
-                               .mipLevel = i,
-                               .baseArrayLayer = 0,
-                               .layerCount = 1},
-            .dstOffsets = {{vk::Offset3D{0, 0, 0},
-                            vk::Offset3D{mipWidth > 1 ? mipWidth / 2 : 1, mipHeight > 1 ? mipHeight / 2 : 1, 1}}},
+            .srcSubresource =
+                {
+                    .aspectMask = vk::ImageAspectFlagBits::eColor,
+                    .mipLevel = i - 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+            .srcOffsets = {{vk::Offset3D{.x = 0, .y = 0, .z = 0}, vk::Offset3D{.x = mipWidth, .y = mipHeight, .z = 1}}},
+            .dstSubresource =
+                {
+                    .aspectMask = vk::ImageAspectFlagBits::eColor,
+                    .mipLevel = i,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+            .dstOffsets =
+                {
+                    {
+                        vk::Offset3D{.x = 0, .y = 0, .z = 0},
+                        vk::Offset3D{
+                            .x = mipWidth > 1 ? mipWidth / 2 : 1,
+                            .y = mipHeight > 1 ? mipHeight / 2 : 1,
+                            .z = 1,
+                        },
+                    },
+                },
         };
         cmd.blitImage(image, vk::ImageLayout::eTransferSrcOptimal, image, vk::ImageLayout::eTransferDstOptimal, blit,
                       vk::Filter::eLinear);
 
-        barrier.oldLayout = vk::ImageLayout::eTransferSrcOptimal;
-        barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-        barrier.srcAccessMask = vk::AccessFlagBits::eTransferRead;
-        barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+        transitionImage(cmd, image,
+                        {
+                            .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+                            .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                            .srcStage = vk::PipelineStageFlagBits2::eBlit,
+                            .srcAccess = vk::AccessFlagBits2::eNone,
+                            .dstStage = vk::PipelineStageFlagBits2::eFragmentShader,
+                            .dstAccess = vk::AccessFlagBits2::eShaderSampledRead,
+                            .baseMipLevel = i - 1,
+                        });
 
-        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {},
-                            nullptr, nullptr, barrier);
-
-        if (mipWidth > 1)
+        if (mipWidth > 1) {
             mipWidth /= 2;
-        if (mipHeight > 1)
+        }
+        if (mipHeight > 1) {
             mipHeight /= 2;
+        }
     }
 
-    barrier.subresourceRange.baseMipLevel = mipLevels - 1;
-    barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
-    barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-    barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-    barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
-
-    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {},
-                        barrier);
+    transitionImage(cmd, image,
+                    {
+                        .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+                        .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                        .srcStage = vk::PipelineStageFlagBits2::eAllTransfer,
+                        .srcAccess = vk::AccessFlagBits2::eTransferWrite,
+                        .dstStage = vk::PipelineStageFlagBits2::eFragmentShader,
+                        .dstAccess = vk::AccessFlagBits2::eShaderSampledRead,
+                        .baseMipLevel = mipLevels - 1,
+                    });
 
     endSingleTimeCommands(cmd);
 }

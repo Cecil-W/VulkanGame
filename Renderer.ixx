@@ -976,17 +976,24 @@ void HelloTriangleApplication::drawFrame() {
     recordCommandBuffer(m_commandBuffers[m_currentFrame], imageIndex);
     updateUniformBuffer(m_currentFrame);
 
-    vk::PipelineStageFlags waitStages = vk::PipelineStageFlagBits::eColorAttachmentOutput;
-    vk::SubmitInfo submitInfo{
-        .waitSemaphoreCount = 1,
-        .pWaitSemaphores = &*m_imageAvailableSemaphores[m_currentFrame],
-        .pWaitDstStageMask = &waitStages,
-        .commandBufferCount = 1,
-        .pCommandBuffers = &*m_commandBuffers[m_currentFrame],
-        .signalSemaphoreCount = 1,
-        .pSignalSemaphores = &*m_renderFinishedSemaphores[imageIndex],
+    vk::SemaphoreSubmitInfo waitInfo{
+        .semaphore = m_imageAvailableSemaphores[m_currentFrame],
+        .stageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
     };
-    m_graphicsQueue.submit(submitInfo, m_inFlightFences[m_currentFrame]);
+    vk::CommandBufferSubmitInfo cmdInfo{.commandBuffer = m_commandBuffers[m_currentFrame]};
+    vk::SemaphoreSubmitInfo signalInfo{
+        .semaphore = m_renderFinishedSemaphores[imageIndex],
+        .stageMask = vk::PipelineStageFlagBits2::eAllCommands,
+    };
+    vk::SubmitInfo2 submitInfo{
+        .waitSemaphoreInfoCount = 1,
+        .pWaitSemaphoreInfos = &waitInfo,
+        .commandBufferInfoCount = 1,
+        .pCommandBufferInfos = &cmdInfo,
+        .signalSemaphoreInfoCount = 1,
+        .pSignalSemaphoreInfos = &signalInfo,
+    };
+    m_graphicsQueue.submit2(submitInfo, m_inFlightFences[m_currentFrame]);
 
     vk::PresentInfoKHR presentInfo{
         .waitSemaphoreCount = 1,
@@ -1273,19 +1280,19 @@ vk::raii::CommandBuffer HelloTriangleApplication::beginSingleTimeCommands() {
 void HelloTriangleApplication::endSingleTimeCommands(vk::raii::CommandBuffer const& commandBuffer) {
     commandBuffer.end();
 
-    vk::SubmitInfo submitInfo{
-        .commandBufferCount = 1,
-        .pCommandBuffers = &*commandBuffer,
+    vk::CommandBufferSubmitInfo cmdInfo{.commandBuffer = commandBuffer};
+    vk::SubmitInfo2 submitInfo{
+        .commandBufferInfoCount = 1,
+        .pCommandBufferInfos = &cmdInfo,
     };
-
-    m_graphicsQueue.submit(submitInfo);
+    m_graphicsQueue.submit2(submitInfo);
     m_graphicsQueue.waitIdle();
 }
 
 vk::raii::ShaderModule HelloTriangleApplication::createShaderModule(std::span<const uint32_t> code) {
     vk::ShaderModuleCreateInfo createInfo{
         .codeSize = code.size_bytes(),
-        .pCode = reinterpret_cast<const uint32_t*>(code.data()),
+        .pCode = code.data(),
     };
 
     return m_device.createShaderModule(createInfo);

@@ -102,10 +102,6 @@ constexpr bool enableValidationLayers = false;
 constexpr bool enableValidationLayers = true;
 #endif
 
-static bool hasStencilComponent(VkFormat format) {
-    return format == VK_FORMAT_D32_SFLOAT_S8_UINT || format == VK_FORMAT_D24_UNORM_S8_UINT;
-}
-
 static void check_vk_result(vk::Result err) {
     if (std::to_underlying(err) == 0)
         return;
@@ -133,8 +129,7 @@ export class HelloTriangleApplication {
         vk::raii::Buffer buffer = nullptr;
     };
 
-    // WIP raii refactor
-    vk::raii::Context m_context = {};
+    vk::raii::Context m_context;
     vk::raii::Instance m_instance = nullptr;
     vk::raii::DebugUtilsMessengerEXT m_debugMessenger = nullptr;
     vk::raii::SurfaceKHR m_surface = nullptr;
@@ -147,11 +142,9 @@ export class HelloTriangleApplication {
     uint32_t m_graphicsQueueIndex = 0;
     vk::raii::SwapchainKHR m_swapChain = nullptr;
     std::vector<vk::Image> m_swapChainImages;
-    vk::Format m_swapChainImageFormat;
+    vk::Format m_swapChainImageFormat{};
     vk::Extent2D m_swapChainExtent;
     std::vector<vk::raii::ImageView> m_swapChainImageViews;
-    vk::raii::RenderPass m_renderPass = nullptr;
-    std::vector<vk::raii::Framebuffer> m_swapChainFramebuffers;
     vk::raii::DescriptorSetLayout m_descriptorSetLayout = nullptr;
     vk::raii::PipelineLayout m_pipelineLayout = nullptr;
     vk::raii::Pipeline m_graphicsPipeline = nullptr;
@@ -159,7 +152,7 @@ export class HelloTriangleApplication {
 
     // existing members
     GLFWwindow* m_window = nullptr;
-    uint32_t m_window_width, m_window_height;
+    uint32_t m_window_width{}, m_window_height{};
 
     ImGuiIO* m_io = nullptr;
 
@@ -177,20 +170,20 @@ export class HelloTriangleApplication {
     uint32_t m_currentFrame = 0;
 
     AllocatedBuffer m_vertexBuffer{};
-
     AllocatedBuffer m_indexBuffer{};
 
-    uint32_t m_mipLevels;
+    uint32_t m_mipLevels = 0;
     AllocatedImage m_textureImage{};
     vk::raii::ImageView m_textureImageView = nullptr;
 
     AllocatedImage m_depthImage{};
+    vk::Format m_depthFormat{};
     vk::raii::ImageView m_depthImageView = nullptr;
 
     vk::raii::Sampler m_textureSampler = nullptr;
 
-    std::vector<AllocatedBuffer> m_uniformBuffers{};
-    std::vector<void*> m_uniformBuffersMapped{};
+    std::vector<AllocatedBuffer> m_uniformBuffers;
+    std::vector<void*> m_uniformBuffersMapped;
 
     bool m_framebufferResized = false;
 
@@ -198,23 +191,15 @@ export class HelloTriangleApplication {
     void initVulkan();
     void mainLoop();
     void cleanup();
-
     void createInstance();
-
     bool checkValidationLayerSupport();
-
     [[nodiscard]] std::vector<const char*> getRequiredInstanceExtensions();
-
     static vk::Bool32 debugCallback(vk::DebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
                                     vk::DebugUtilsMessageTypeFlagsEXT messageType,
                                     const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData);
-
     vk::DebugUtilsMessengerCreateInfoEXT populateDebugMessengerCreateInfo();
-
     void setupDebugMessenger();
-
     void createSurface();
-
     // physical device helpers
     void pickPhysicalDevice();
     bool isDeviceSuitable(const vk::raii::PhysicalDevice& physicalDevice);
@@ -223,68 +208,36 @@ export class HelloTriangleApplication {
     SwapChainSupportDetails querySwapChainSupport(const vk::raii::PhysicalDevice& physicalDevice);
     vk::SurfaceFormatKHR chooseSwapSurfaceFormat(const std::vector<vk::SurfaceFormat2KHR>& availableFormats);
     vk::PresentModeKHR chooseSwapPresentMode(const std::vector<vk::PresentModeKHR>& availablePresentModes);
-
     void createLogicalDevice();
-
     vk::Extent2D chooseSwapExtent(const vk::SurfaceCapabilitiesKHR& capabilities);
-
     void createSwapChain();
-
     void createImageViews();
-
     void createGraphicsPipeline();
-
     vk::raii::ShaderModule createShaderModule(std::span<const uint32_t> code);
-
     static std::vector<uint32_t> readSpirV(const std::filesystem::path& path);
-
-    void createRenderPass();
-
-    void createFrameBuffers();
-
     void createCommandPool();
-
     void createCommandBuffers();
-
     void recordCommandBuffer(vk::raii::CommandBuffer const& cmd, uint32_t imageIndex);
-
     void drawFrame();
-
     void createSyncObjects();
-
     void recreateSwapChain();
-
     void cleanupSwapChain();
-
     static void framebufferResizeCallback(GLFWwindow* window, int width, int height);
-
     uint32_t findMemoryType(uint32_t typeFilter, vk::MemoryPropertyFlags properties);
-
     [[nodiscard]] AllocatedBuffer createBuffer(vk::DeviceSize size, vk::BufferUsageFlags usage,
                                                vk::MemoryPropertyFlags properties);
-
     void copyBuffer(vk::Buffer srcBuffer, vk::Buffer dstBuffer, vk::DeviceSize size);
-
     [[nodiscard]] AllocatedImage createImage(uint32_t width, uint32_t height, uint32_t mipLevels, vk::Format format,
                                              vk::ImageTiling tiling, vk::ImageUsageFlags usage,
                                              vk::MemoryPropertyFlags memProperties);
-
     void copyBufferToImage(vk::Buffer buffer, vk::Image image, uint32_t width, uint32_t height);
-
     void createVertexBuffer();
-
     void createIndexBuffer();
-
     void createDescriptorSetLayout();
-
     void createUniformBuffers();
-
     void updateUniformBuffer(uint32_t currentImage);
-
     void createDescriptorPool();
-
     void createDescriptorSets();
-
     void createTextureImage();
 
     /* TODO: right now im always waiting for the command queue to idle,
@@ -308,30 +261,17 @@ export class HelloTriangleApplication {
     };
 
     static void transitionImage(vk::raii::CommandBuffer const& cmd, vk::Image image, ImageTransition const& trs);
-
-    void transitionImageLayout(vk::Image image, vk::Format format, vk::ImageLayout oldLayout, vk::ImageLayout newLayout,
-                               uint32_t mipLevels);
-
     void createTextureImageView();
-
     vk::raii::ImageView createImageView(vk::Image image, vk::Format format, vk::ImageAspectFlags aspectFlags,
                                         uint32_t mipLevels);
-
     void createTextureSampler();
-
     vk::Format findDepthFormat();
-
     void createDepthResources();
-
     vk::Format findSupportedFormat(vk::ArrayProxy<const vk::Format> candidates, vk::ImageTiling tiling,
                                    vk::FormatFeatureFlags features) const;
-
     void loadModel();
-
     void initGUI();
-
     static void key_handler(GLFWwindow* window, int key, int scancode, int action, int mods);
-
     void generateMipmaps(vk::Image image, vk::Format imageFormat, int32_t texWidth, int32_t texHeight,
                          uint32_t mipLevels);
 };
@@ -396,14 +336,11 @@ void HelloTriangleApplication::initVulkan() {
     createLogicalDevice();
     createSwapChain();
     createImageViews();
-
-    createRenderPass();
+    m_depthFormat = findDepthFormat();
     createDescriptorSetLayout();
     createGraphicsPipeline();
     createCommandPool();
     createDepthResources();
-    createFrameBuffers(); // depends on image views of the swapchain and depth
-                          // buffer
     createTextureImage();
     createTextureImageView();
     createTextureSampler();
@@ -765,18 +702,20 @@ void HelloTriangleApplication::createGraphicsPipeline() {
     auto vertShaderModule = createShaderModule(vertShaderCode);
     auto fragShaderModule = createShaderModule(fragShaderCode);
 
-    std::array<vk::PipelineShaderStageCreateInfo, 2> shaderStages = {{
+    std::array<vk::PipelineShaderStageCreateInfo, 2> shaderStages = {
         {
-            .stage = vk::ShaderStageFlagBits::eVertex,
-            .module = vertShaderModule,
-            .pName = "main",
+            {
+                .stage = vk::ShaderStageFlagBits::eVertex,
+                .module = vertShaderModule,
+                .pName = "main",
+            },
+            {
+                .stage = vk::ShaderStageFlagBits::eFragment,
+                .module = fragShaderModule,
+                .pName = "main",
+            },
         },
-        {
-            .stage = vk::ShaderStageFlagBits::eFragment,
-            .module = fragShaderModule,
-            .pName = "main",
-        },
-    }};
+    };
 
     auto bindingDescription = Vertex::getBindingDescription();
     auto attributeDescriptions = Vertex::getAttributeDescriptions();
@@ -833,12 +772,15 @@ void HelloTriangleApplication::createGraphicsPipeline() {
         .logicOp = vk::LogicOp::eCopy,
         .attachmentCount = 1,
         .pAttachments = &colorBlendAttachment,
-        .blendConstants = {{
-            0.0f,
-            0.0f,
-            0.0f,
-            0.0f,
-        }},
+        .blendConstants =
+            {
+                {
+                    0.0f,
+                    0.0f,
+                    0.0f,
+                    0.0f,
+                },
+            },
     };
 
     vk::PipelineDepthStencilStateCreateInfo depthStencil{
@@ -862,7 +804,14 @@ void HelloTriangleApplication::createGraphicsPipeline() {
 
     m_pipelineLayout = m_device.createPipelineLayout(pipelineLayoutInfo);
 
+    vk::PipelineRenderingCreateInfo renderingInfo{
+        .colorAttachmentCount = 1,
+        .pColorAttachmentFormats = &m_swapChainImageFormat,
+        .depthAttachmentFormat = m_depthFormat,
+    };
+
     vk::GraphicsPipelineCreateInfo pipelineInfo{
+        .pNext = &renderingInfo,
         .stageCount = 2,
         .pStages = shaderStages.data(),
         .pVertexInputState = &vertexInputInfo,
@@ -874,8 +823,6 @@ void HelloTriangleApplication::createGraphicsPipeline() {
         .pColorBlendState = &colorBlending,
         .pDynamicState = &dynamicState,
         .layout = *m_pipelineLayout,
-        .renderPass = *m_renderPass,
-        .subpass = 0,
     };
 
     m_graphicsPipeline = m_device.createGraphicsPipeline(nullptr, pipelineInfo);
@@ -897,83 +844,6 @@ std::vector<uint32_t> HelloTriangleApplication::readSpirV(const std::filesystem:
     file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(fileSize));
 
     return buffer;
-}
-
-void HelloTriangleApplication::createRenderPass() {
-    vk::AttachmentDescription colorAttachment{};
-    colorAttachment.format = m_swapChainImageFormat;
-    colorAttachment.samples = vk::SampleCountFlagBits::e1;
-    colorAttachment.loadOp = vk::AttachmentLoadOp::eClear;
-    colorAttachment.storeOp = vk::AttachmentStoreOp::eStore;
-    colorAttachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
-    colorAttachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
-    colorAttachment.initialLayout = vk::ImageLayout::eUndefined;
-    colorAttachment.finalLayout = vk::ImageLayout::ePresentSrcKHR;
-
-    vk::AttachmentReference colorAttachmentRef{};
-    colorAttachmentRef.attachment = 0;
-    colorAttachmentRef.layout = vk::ImageLayout::eColorAttachmentOptimal;
-
-    vk::AttachmentDescription depthAttachment{};
-    depthAttachment.format = findDepthFormat();
-    depthAttachment.samples = vk::SampleCountFlagBits::e1;
-    depthAttachment.loadOp = vk::AttachmentLoadOp::eClear;
-    depthAttachment.storeOp = vk::AttachmentStoreOp::eDontCare;
-    depthAttachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
-    depthAttachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
-    depthAttachment.initialLayout = vk::ImageLayout::eUndefined;
-    depthAttachment.finalLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
-
-    vk::AttachmentReference depthAttachmentRef{.attachment = 1,
-                                               .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal};
-
-    std::array<vk::AttachmentDescription, 2> attachments{colorAttachment, depthAttachment};
-
-    vk::SubpassDescription subpass{};
-    subpass.pipelineBindPoint = vk::PipelineBindPoint::eGraphics;
-    subpass.colorAttachmentCount = 1;
-    subpass.pColorAttachments = &colorAttachmentRef;
-    subpass.pDepthStencilAttachment = &depthAttachmentRef;
-
-    vk::SubpassDependency subpassDependency{};
-    subpassDependency.srcSubpass = vk::SubpassExternal;
-    subpassDependency.srcStageMask =
-        vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eEarlyFragmentTests;
-    subpassDependency.srcAccessMask = vk::AccessFlagBits::eNone;
-    subpassDependency.dstSubpass = 0;
-    subpassDependency.dstStageMask =
-        vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eEarlyFragmentTests;
-    subpassDependency.dstAccessMask =
-        vk::AccessFlagBits::eColorAttachmentWrite | vk::AccessFlagBits::eDepthStencilAttachmentWrite;
-
-    vk::RenderPassCreateInfo renderPassInfo{};
-    renderPassInfo.attachmentCount = static_cast<uint32_t>(attachments.size());
-    renderPassInfo.pAttachments = attachments.data();
-    renderPassInfo.subpassCount = 1;
-    renderPassInfo.pSubpasses = &subpass;
-    renderPassInfo.dependencyCount = 1;
-    renderPassInfo.pDependencies = &subpassDependency;
-
-    m_renderPass = m_device.createRenderPass(renderPassInfo);
-}
-
-void HelloTriangleApplication::createFrameBuffers() {
-    m_swapChainFramebuffers.clear();
-    for (auto const& imageView : m_swapChainImageViews) {
-        std::array<vk::ImageView, 2> attachments = {*imageView, *m_depthImageView};
-
-        vk::FramebufferCreateInfo framebufferInfo{
-            .renderPass = *m_renderPass,
-            .attachmentCount = static_cast<uint32_t>(attachments.size()),
-            .pAttachments = attachments.data(),
-            .width = m_swapChainExtent.width,
-            .height = m_swapChainExtent.height,
-            .layers = 1,
-        };
-
-        m_swapChainFramebuffers.push_back(
-            m_device.createFramebuffer(reinterpret_cast<const vk::FramebufferCreateInfo&>(framebufferInfo)));
-    }
 }
 
 void HelloTriangleApplication::createCommandPool() {
@@ -998,22 +868,58 @@ void HelloTriangleApplication::createCommandBuffers() {
 }
 
 void HelloTriangleApplication::recordCommandBuffer(vk::raii::CommandBuffer const& cmd, uint32_t imageIndex) {
+    using Stage = vk::PipelineStageFlagBits2;
+    using Access = vk::AccessFlagBits2;
     cmd.begin({});
+    transitionImage(cmd, m_swapChainImages[imageIndex],
+                    {
+                        .oldLayout = vk::ImageLayout::eUndefined,
+                        .newLayout = vk::ImageLayout::eColorAttachmentOptimal,
+                        .srcStage = Stage::eColorAttachmentOutput,
+                        .srcAccess = Access::eNone,
+                        .dstStage = Stage::eColorAttachmentOutput,
+                        .dstAccess = Access::eColorAttachmentRead | Access::eColorAttachmentWrite,
+                    });
 
-    std::array<vk::ClearValue, 2> clearValues{
-        vk::ClearColorValue{0.0f, 0.0f, 0.0f, 1.0f},
-        vk::ClearDepthStencilValue{1.0f, 0},
-    }; // Note: Order must be the same as the attachments
+    vk::ImageAspectFlags depthAspect = vk::ImageAspectFlagBits::eDepth;
+    if (vk::hasStencilComponent(m_depthFormat)) {
+        depthAspect |= vk::ImageAspectFlagBits::eStencil;
+    }
 
-    vk::RenderPassBeginInfo renderPassInfo{
-        .renderPass = *m_renderPass,
-        .framebuffer = *m_swapChainFramebuffers[imageIndex],
-        .renderArea = {.offset = {0, 0}, .extent = m_swapChainExtent},
-        .clearValueCount = static_cast<uint32_t>(clearValues.size()),
-        .pClearValues = clearValues.data(),
+    transitionImage(cmd, m_depthImage.image,
+                    {
+                        .oldLayout = vk::ImageLayout::eUndefined,
+                        .newLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+                        .srcStage = Stage::eEarlyFragmentTests | Stage::eLateFragmentTests,
+                        .srcAccess = Access::eDepthStencilAttachmentWrite,
+                        .dstStage = Stage::eEarlyFragmentTests | Stage::eLateFragmentTests,
+                        .dstAccess = Access::eDepthStencilAttachmentRead | Access::eDepthStencilAttachmentWrite,
+                        .aspect = depthAspect,
+                    });
+
+    vk::RenderingAttachmentInfo colorAttachment{
+        .imageView = *m_swapChainImageViews[imageIndex],
+        .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = vk::ClearColorValue{0.0f, 0.0f, 0.0f, 1.0f},
+    };
+    vk::RenderingAttachmentInfo depthAttachment{
+        .imageView = *m_depthImageView,
+        .imageLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eDontCare,
+        .clearValue = vk::ClearDepthStencilValue{.depth = 1.0f, .stencil = 0},
     };
 
-    cmd.beginRenderPass(renderPassInfo, vk::SubpassContents::eInline);
+    cmd.beginRendering({
+        .renderArea = {.offset = {.x = 0, .y = 0}, .extent = m_swapChainExtent},
+        .layerCount = 1,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &colorAttachment,
+        .pDepthAttachment = &depthAttachment,
+    });
+
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, m_graphicsPipeline);
 
     vk::Viewport viewport{
@@ -1039,8 +945,16 @@ void HelloTriangleApplication::recordCommandBuffer(vk::raii::CommandBuffer const
 
     // Record DrawData into commandbuffer after we called drawIndexed
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), *cmd);
-
-    cmd.endRenderPass();
+    cmd.endRendering();
+    transitionImage(cmd, m_swapChainImages[imageIndex],
+                    {
+                        .oldLayout = vk::ImageLayout::eColorAttachmentOptimal,
+                        .newLayout = vk::ImageLayout::ePresentSrcKHR,
+                        .srcStage = Stage::eColorAttachmentOutput,
+                        .srcAccess = Access::eColorAttachmentWrite,
+                        .dstStage = Stage::eNone,
+                        .dstAccess = Access::eNone,
+                    });
     cmd.end();
 }
 
@@ -1052,7 +966,8 @@ void HelloTriangleApplication::drawFrame() {
     if (result == vk::Result::eErrorOutOfDateKHR) {
         recreateSwapChain();
         return;
-    } else if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
+    }
+    if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
         throw std::runtime_error("failed to acquire swap chain image!");
     }
 
@@ -1126,14 +1041,11 @@ void HelloTriangleApplication::recreateSwapChain() {
     createSwapChain();
     createImageViews();
     createDepthResources();
-    createFrameBuffers();
 }
 
 void HelloTriangleApplication::cleanupSwapChain() {
     m_depthImageView = nullptr;
     m_depthImage = {};
-
-    m_swapChainFramebuffers.clear();
 
     m_swapChainImageViews.clear();
 }
@@ -1450,60 +1362,6 @@ void HelloTriangleApplication::transitionImage(vk::raii::CommandBuffer const& cm
     cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
 }
 
-void HelloTriangleApplication::transitionImageLayout(vk::Image image, vk::Format format, vk::ImageLayout oldLayout,
-                                                     vk::ImageLayout newLayout, uint32_t mipLevels) {
-    auto commandBuffer = beginSingleTimeCommands();
-
-    vk::PipelineStageFlags sourceStage;
-    vk::PipelineStageFlags destinationStage;
-
-    vk::ImageMemoryBarrier barrier{
-        .oldLayout = oldLayout,
-        .newLayout = newLayout,
-        .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
-        .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
-        .image = image,
-    };
-    vk::ImageAspectFlags aspectMask = (newLayout == vk::ImageLayout::eDepthStencilAttachmentOptimal)
-                                          ? vk::ImageAspectFlagBits::eDepth
-                                          : vk::ImageAspectFlagBits::eColor;
-    if (hasStencilComponent(format)) {
-        aspectMask |= vk::ImageAspectFlagBits::eStencil;
-    }
-    barrier.subresourceRange.aspectMask = aspectMask;
-    barrier.subresourceRange.baseMipLevel = 0;
-    barrier.subresourceRange.levelCount = mipLevels;
-    barrier.subresourceRange.baseArrayLayer = 0;
-    barrier.subresourceRange.layerCount = 1;
-
-    if (oldLayout == vk::ImageLayout::eUndefined && newLayout == vk::ImageLayout::eTransferDstOptimal) {
-        barrier.srcAccessMask = {};
-        sourceStage = vk::PipelineStageFlagBits::eTopOfPipe;
-        barrier.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
-        destinationStage = vk::PipelineStageFlagBits::eTransfer;
-    } else if (oldLayout == vk::ImageLayout::eTransferDstOptimal &&
-               newLayout == vk::ImageLayout::eShaderReadOnlyOptimal) {
-        barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-        sourceStage = vk::PipelineStageFlagBits::eTransfer;
-        barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
-        destinationStage = vk::PipelineStageFlagBits::eFragmentShader;
-    } else if (oldLayout == vk::ImageLayout::eUndefined &&
-               newLayout == vk::ImageLayout::eDepthStencilAttachmentOptimal) {
-        barrier.srcAccessMask = {};
-        barrier.dstAccessMask =
-            vk::AccessFlagBits::eDepthStencilAttachmentRead | vk::AccessFlagBits::eDepthStencilAttachmentWrite;
-
-        sourceStage = vk::PipelineStageFlagBits::eTopOfPipe;
-        destinationStage = vk::PipelineStageFlagBits::eEarlyFragmentTests;
-    } else {
-        throw std::invalid_argument("unsupported layout transition!");
-    }
-
-    commandBuffer.pipelineBarrier(sourceStage, destinationStage, {}, nullptr, nullptr, barrier);
-
-    endSingleTimeCommands(commandBuffer);
-}
-
 void HelloTriangleApplication::createTextureImageView() {
     m_textureImageView =
         createImageView(m_textureImage.image, vk::Format::eR8G8B8A8Srgb, vk::ImageAspectFlagBits::eColor, m_mipLevels);
@@ -1557,14 +1415,10 @@ vk::Format HelloTriangleApplication::findDepthFormat() {
 }
 
 void HelloTriangleApplication::createDepthResources() {
-    auto depthFormat = findDepthFormat();
     m_depthImage =
-        createImage(m_swapChainExtent.width, m_swapChainExtent.height, 1, depthFormat, vk::ImageTiling::eOptimal,
+        createImage(m_swapChainExtent.width, m_swapChainExtent.height, 1, m_depthFormat, vk::ImageTiling::eOptimal,
                     vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
-    m_depthImageView = createImageView(m_depthImage.image, depthFormat, vk::ImageAspectFlagBits::eDepth, 1);
-
-    transitionImageLayout(m_depthImage.image, depthFormat, vk::ImageLayout::eUndefined,
-                          vk::ImageLayout::eDepthStencilAttachmentOptimal, 1);
+    m_depthImageView = createImageView(m_depthImage.image, m_depthFormat, vk::ImageAspectFlagBits::eDepth, 1);
 }
 
 vk::Format HelloTriangleApplication::findSupportedFormat(vk::ArrayProxy<const vk::Format> candidates,
@@ -1625,6 +1479,12 @@ void HelloTriangleApplication::initGUI() {
 
     auto queueFamilyIndices = findQueueFamilies(m_physicalDevice);
     ImGui_ImplGlfw_InitForVulkan(m_window, true);
+
+    vk::PipelineRenderingCreateInfo renderingInfo{
+        .colorAttachmentCount = 1,
+        .pColorAttachmentFormats = &m_swapChainImageFormat,
+        .depthAttachmentFormat = m_depthFormat,
+    };
     ImGui_ImplVulkan_InitInfo initInfo{
         .ApiVersion = vk::ApiVersion14, // must match appInfo.apiVersion
         .Instance = *m_instance,
@@ -1638,9 +1498,10 @@ void HelloTriangleApplication::initGUI() {
         .ImageCount = MAX_FRAMES_IN_FLIGHT,
         .PipelineInfoMain =
             {
-                .RenderPass = *m_renderPass,
+                .PipelineRenderingCreateInfo = renderingInfo,
                 //.MSAASamples = , // adapted this when i implement MSAA
             },
+        .UseDynamicRendering = true,
         .CheckVkResultFn = [](auto result) { check_vk_result(static_cast<vk::Result>(result)); },
     };
 

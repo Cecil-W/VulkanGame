@@ -8,8 +8,11 @@
             "name": "(lldb) Launch Game",
             "type": "lldb-dap",
             "request": "launch",
-            "program": "${workspaceFolder}/build/Game.exe",
+            "program": "${command:cmake.launchTargetPath}",
             "cwd": "${workspaceFolder}/build",
+            "env": {
+                "VK_LAYER_VALIDATE_SYNC": "1"
+            },
         }
     ]
 }
